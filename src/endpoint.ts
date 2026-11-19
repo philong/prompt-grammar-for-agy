@@ -4,7 +4,7 @@
 export type EndpointRequest = { system: string; prompt: string; maxTokens: number; timeoutMs: number }
 export type EndpointAnswer =
   | { isAnswered: true; text: string }
-  | { isAnswered: false; reason: string; gated?: boolean }
+  | { isAnswered: false; reason: string; gated?: boolean; throttled?: boolean }
 
 export const chatUrl = (endpoint: string) => {
   const base = endpoint.trim().replace(/\/+$/, '')

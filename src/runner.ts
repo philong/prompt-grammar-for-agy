@@ -43,6 +43,7 @@ export type RunCheckParams = {
   lists: Lists
   paths: Paths
   now?: number
+  clock?: () => number
   completer?: Completer
 }
 
@@ -54,6 +55,7 @@ export const runPromptCheck = async ({
   lists,
   paths,
   now = Date.now(),
+  clock,
   completer,
 }: RunCheckParams): Promise<CheckOutcome> => {
   const session = loadSession(paths.dataDir, conversationId, now)
@@ -97,9 +99,13 @@ export const runPromptCheck = async ({
     return { skipped: false, check, markdown: `*${errLine}*`, plain: errLine }
   }
 
-  const r = await completeCheck(settings, sysPrompt, cut(text, settings.maxChars), settings.timeoutMs, completer)
+  const r = await completeCheck(settings, sysPrompt, cut(text, settings.maxChars), settings.timeoutMs, completer, {
+    dataDir: paths.dataDir,
+    throttleMode: 'skip',
+    clock: clock ?? (() => now),
+  })
   if (!r.isAnswered) {
-    if (r.gated) {
+    if (r.gated || r.throttled) {
       return { skipped: true }
     }
     return failOutcome(r.reason)

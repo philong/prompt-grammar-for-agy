@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 // Backfill grammar-history.json from past Antigravity transcripts.
 //
-//   bun scripts/import-history.ts                 # last 7 days (default; requires configured endpoint)
+//   bun scripts/import-history.ts                 # last 7 days (default; requires endpoint or --allow-agy-cli)
 //   bun scripts/import-history.ts --days 30       # up to 90 days
 //   bun scripts/import-history.ts --dry-run       # count prompts, no model calls
-//   bun scripts/import-history.ts --delay-ms 1000 # optional delay (ms) between batches
+//   bun scripts/import-history.ts --allow-agy-cli # opt in to serial throttled agy -p backfill (Pay-As-You-Go/Enterprise)
+//   bun scripts/import-history.ts --delay-ms 5000 # minimum delay (ms) between batches
 //   bun scripts/import-history.ts --brain-dir ~/.gemini/antigravity-cli/brain
 import { createReadStream, existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -30,6 +31,7 @@ const flag = (name: string) => {
   return i < 0 ? undefined : args[i + 1]
 }
 const dryRun = args.includes('--dry-run')
+const allowAgyCliFlag = args.includes('--allow-agy-cli')
 const days = Number(flag('--days') ?? 7)
 
 const fail: (text: string) => never = text => {
@@ -130,7 +132,7 @@ const main = async () => {
   if (brainDirs.length === 0) {
     fail('No Antigravity transcript directories found under ~/.gemini/. Pass --brain-dir <path>.')
   }
-  const policy = resolveImportPolicy(s, { dryRun, delayMs })
+  const policy = resolveImportPolicy(s, { dryRun, allowAgyCliFlag, delayMs })
   if (!policy.ok) {
     fail(policy.error)
   }
@@ -155,17 +157,23 @@ const main = async () => {
   const ignore = compileIgnore(lists.ignore)
   const { prompts, skipped } = await findPrompts(brainDirs, from, to, s, compileSkip(lists.skip))
   const calls = batches(prompts)
+  const runSettings: Settings = policy.usesAgyCli ? { ...s, allowAgyCli: true, agyMinIntervalMs: policy.delayMs } : s
   const callTimeoutMs = Math.max(CALL_TIMEOUT_MS, policy.delayMs + 60_000)
 
   console.log(
     `${prompts.length} prompts typed from ${dayOf(from)} to ${first === undefined ? 'now' : `the end of ${dayOf(to - 1)}`} (UTC)` +
-      `${skipped > 0 ? ` (${skipped} more skipped by skip list)` : ''}; ${calls.length} calls to ${checkerOf(s)}.`,
+      `${skipped > 0 ? ` (${skipped} more skipped by skip list)` : ''}; ${calls.length} calls to ${checkerOf(runSettings)}.`,
   )
   if (dryRun || prompts.length === 0) {
-    if (dryRun && s.endpoint === '') {
-      console.log('Note: running without --dry-run requires an OpenAI-compatible endpoint (/grammar config endpoint <url>).')
+    if (dryRun && policy.usesAgyCli && !allowAgyCliFlag) {
+      console.log('Note: running without --dry-run requires an OpenAI-compatible endpoint (/grammar config endpoint <url>) or --allow-agy-cli (Pay-As-You-Go/Enterprise).')
     }
     return
+  }
+
+  if (policy.usesAgyCli) {
+    console.log(policy.warning)
+    console.log(`Scanning transcripts from: ${brainDirs.join(', ')}`)
   }
 
   const sys = `${system({ natural: false, language: s.language, dialect: s.dialect, showWhy: s.showWhy, kind: true, ignore: ignore.words })}\n${BATCH}`
@@ -175,7 +183,10 @@ const main = async () => {
   const ask = async (batch: TranscriptPrompt[]) => {
     const input = JSON.stringify(batch.map(p => ({ id: p.id, text: cut(p.text, s.maxChars) })))
     for (let attempt = 0; attempt < 2; attempt++) {
-      const r = await completeCheck(s, sys, input, callTimeoutMs)
+      const r = await completeCheck(runSettings, sys, input, callTimeoutMs, undefined, {
+        dataDir: paths.dataDir,
+        throttleMode: 'wait',
+      })
       if (!r.isAnswered) {
         if (attempt === 1) {
           console.error(`\n  a call failed twice, ${batch.length} prompts left out: ${r.reason}`)

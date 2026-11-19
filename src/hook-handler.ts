@@ -17,6 +17,8 @@ import type { AgyHookInput, AgyHookOutput } from './types'
 export type HandleHookOptions = {
   env?: Record<string, string | undefined>
   now?: number
+  clock?: () => number
+  sleep?: (ms: number) => Promise<void>
   completer?: Completer
   spawnWorker?: (workerScript: string, jobJson: string) => number | undefined | void
   pollIntervalMs?: number
@@ -89,7 +91,8 @@ export const handleHook = async (payload: AgyHookInput, opts: HandleHookOptions 
   }
 
   const event = payload.hookEventName ?? ''
-  const now = opts.now ?? Date.now()
+  const clock = opts.clock ?? (opts.now !== undefined ? () => opts.now! : Date.now)
+  const now = opts.now ?? clock()
   const cwd = payload.cwd ?? payload.workspacePaths?.[0]
   const conversationId = payload.conversationId ?? 'default'
   const paths = resolvePaths(cwd, env)
@@ -160,6 +163,8 @@ export const handleHook = async (payload: AgyHookInput, opts: HandleHookOptions 
       conversationId,
       paths,
       now,
+      clock,
+      sleep: opts.sleep,
       completer: opts.completer,
       env,
       effectiveDisplay: display,
@@ -224,6 +229,7 @@ export const handleHook = async (payload: AgyHookInput, opts: HandleHookOptions 
     lists,
     paths,
     now,
+    clock,
     completer: opts.completer,
   })
   if (outcome.skipped || display === 'statusline') {

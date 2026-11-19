@@ -1,7 +1,7 @@
 // Mistake history: fixes kept across sessions for /grammar stats, /grammar review, and /grammar ask.
 // Ported from claude-grammar v1.7.0.
 import type { GrammarFix } from './types'
-import { ENGLISH, isIgnored, languageOf, languagesOf } from './config'
+import { DEFAULT_REVIEW_MODEL, ENGLISH, isIgnored, languageOf, languagesOf } from './config'
 import type { Ignore } from './config'
 
 export const KINDS = [
@@ -408,7 +408,7 @@ export const statsText = (
   on: boolean,
   period?: Period,
   words = '',
-  reviewer = 'the default model',
+  reviewer = DEFAULT_REVIEW_MODEL,
   language?: string,
   others: Others = [],
 ) => {

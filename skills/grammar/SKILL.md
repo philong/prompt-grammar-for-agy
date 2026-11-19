@@ -30,4 +30,4 @@ node ~/.gemini/config/plugins/prompt-grammar/dist/cli.mjs <subcommand>
 | `/grammar ask list\|clear\|memory [on\|off]` | Manage follow-up memory (last 5 asks/reviews). |
 | `/grammar history [on\|off\|clear]` | Show, toggle, or clear mistake history. |
 | `/grammar statusline [install\|uninstall]` | Configure Antigravity CLI `statusLine` band (0 ms, ANSI colors). |
-| `/grammar config [key] [value]` | View or update settings (e.g., `endpoint http://localhost:11434`, `endpoint_model qwen2.5:7b`, `display auto`, `language French`). |
+| `/grammar config [key] [value]` | View or update settings (e.g., `endpoint http://localhost:8888`, `allow_agy_cli true`, `agy_min_interval_ms 5000`, `display auto`, `language French`). |

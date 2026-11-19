@@ -4,6 +4,8 @@ import { existsSync } from 'node:fs'
 import {
   AUTO,
   CONFIG_KEYS,
+  MAX_AGY_INTERVAL_MS,
+  MIN_AGY_INTERVAL_MS,
   compileIgnore,
   cut,
   entriesFrom,
@@ -60,8 +62,8 @@ export const usage = (s: Settings) =>
     `/grammar ignore rm <words>: flag them again`,
     `/grammar ignore: the ignore and skip lists, and their files`,
     `/grammar stats [7d|30d|since 2026-10-01] [language]: your most frequent mistakes, from the kept fixes`,
-    `/grammar review [7d|30d|since 2026-10-01] [language]: a summary, then advice on them from ${modelName(s)} (one call, from ${REVIEW_FROM} fixes)`,
-    `/grammar ask [7d|30d|since 2026-10-01] <question>: ask ${modelName(s)} about your writing, with your fixes at hand (one call)`,
+    `/grammar review [7d|30d|since 2026-10-01] [language]: a summary, then advice on them from ${modelName(s, s.reviewModel)} (one call, from ${REVIEW_FROM} fixes)`,
+    `/grammar ask [7d|30d|since 2026-10-01] <question>: ask ${modelName(s, s.reviewModel)} about your writing, with your fixes at hand (one call)`,
     `/grammar ask list|clear: what follow-ups remember (the last ${ASK_MEMORY} asks and reviews), or forget it`,
     `/grammar ask memory [on|off]: remembering asks for follow-ups`,
     `/grammar history [on|off|clear]: keeping fixes for stats and review`,
@@ -91,6 +93,7 @@ const parseConfigValue = (key: string, rawVal: string): { ok: true; value: unkno
     case 'history':
     case 'clean':
     case 'ask_memory':
+    case 'allow_agy_cli':
       if (v === 'true' || v === 'on') return { ok: true, value: true }
       if (v === 'false' || v === 'off') return { ok: true, value: false }
       return { ok: false, error: `${key} expects true|false or on|off.` }
@@ -117,11 +120,20 @@ const parseConfigValue = (key: string, rawVal: string): { ok: true; value: unkno
       if (!Number.isInteger(n) || n < 2000 || n > 120000) return { ok: false, error: `timeout_ms expects an integer 2000..120000.` }
       return { ok: true, value: n }
     }
+    case 'agy_min_interval_ms': {
+      const n = Number(v)
+      if (!Number.isInteger(n) || n < MIN_AGY_INTERVAL_MS || n > MAX_AGY_INTERVAL_MS) {
+        return { ok: false, error: `agy_min_interval_ms expects an integer ${MIN_AGY_INTERVAL_MS}..${MAX_AGY_INTERVAL_MS}.` }
+      }
+      return { ok: true, value: n }
+    }
     case 'language': {
       const parsed = languageSetting(v)
       if (parsed === undefined) return { ok: false, error: `Invalid language "${v}".` }
       return { ok: true, value: parsed }
     }
+    case 'model':
+    case 'review_model':
     case 'endpoint':
     case 'endpoint_model':
     case 'endpoint_key':
@@ -136,6 +148,8 @@ export type CommandContext = {
   conversationId: string
   paths: Paths
   now?: number
+  clock?: () => number
+  sleep?: (ms: number) => Promise<void>
   completer?: Completer
   env?: Record<string, string | undefined>
   effectiveDisplay?: EffectiveDisplayMode
@@ -145,11 +159,15 @@ export const runCommand = async ({
   args,
   conversationId,
   paths,
-  now = Date.now(),
+  now: nowArg,
+  clock,
+  sleep,
   completer,
   env = process.env,
   effectiveDisplay,
 }: CommandContext): Promise<string> => {
+  const activeClock = clock ?? (nowArg !== undefined ? () => nowArg : Date.now)
+  const now = nowArg ?? activeClock()
   const { settings: s, lists, projectAllowsHistory } = loadConfigAndLists(paths, env)
   const session = loadSession(paths.dataDir, conversationId, now)
   const trimmed = args.trim()
@@ -182,7 +200,7 @@ export const runCommand = async ({
         : paused
           ? `paused after ${MAX_FAILS} failures (/grammar on resumes)${session.lastError ? ` — last error: ${session.lastError}` : ''}`
           : !isProviderReady(s)
-            ? 'on, waiting for endpoint (run /grammar config endpoint <url>)'
+            ? 'on, waiting for provider (endpoint unset, allow_agy_cli off — run /grammar config endpoint <url> or /grammar config allow_agy_cli true)'
             : session.fails > 0 && session.lastError
               ? `on (${session.fails} recent failure${session.fails === 1 ? '' : 's'}: ${session.lastError})`
               : 'on'
@@ -195,7 +213,7 @@ export const runCommand = async ({
       const status = [
         `Check: ${check}. Natural line: ${s.natural ? 'on' : 'off'}. Display: ${displayDesc}.`,
         `Language: ${s.language === AUTO ? 'auto (each prompt in its own language)' : languagesOf(s.language).length > 1 ? `${s.language} (each prompt in one of them)` : s.language}.`,
-        `Model: ${checkerOf(s)}, spelling ${s.dialect}, at least ${s.minWords} words, up to ${s.maxChars} characters.`,
+        `Model: ${checkerOf(s)} (review/ask: ${modelName(s, s.reviewModel)}), spelling ${s.dialect}, at least ${s.minWords} words, up to ${s.maxChars} characters.`,
         `History: ${s.history ? 'on' : 'off'}, ${n} fixes kept${n >= REVIEW_FROM ? '' : ` (/grammar review from ${REVIEW_FROM})`}.`,
         s.askMemory
           ? `Ask memory: on, ${plural(session.thread.length, 'exchange')} remembered (/grammar ask list).`
@@ -220,7 +238,7 @@ export const runCommand = async ({
         return `${capital(languageName(s))} check off.`
       }
       if (!isProviderReady(s)) {
-        return `${capital(languageName(s))} check on, waiting for endpoint (run /grammar config endpoint <url>).`
+        return `${capital(languageName(s))} check on, waiting for provider (agy -p is disabled by default for Antigravity consumer ToS; run /grammar config endpoint <url> or /grammar config allow_agy_cli true).`
       }
       return `${capital(languageName(s))} check on: ${checkerOf(s)} checks each prompt you send${s.language === AUTO ? ', in its own language' : ''}.`
     }
@@ -297,7 +315,7 @@ export const runCommand = async ({
         s.history,
         period,
         words,
-        modelName(s),
+        modelName(s, s.reviewModel),
         language,
         others,
       )
@@ -322,7 +340,12 @@ export const runCommand = async ({
         return `Not enough to go on yet: ${fixes.length} fixes kept${where} for ${period.label}, the review starts at ${REVIEW_FROM}.${longer} /grammar stats shows them so far.`
       }
       const summary = summaryOf(h, loaded.ignore, period, now, picked.show ? picked.lang : undefined)
-      const r = await completeCoaching(s, reviewSystem(picked.lang), reviewInput(fixes), 8000, 180000, completer)
+      const r = await completeCoaching(s, reviewSystem(picked.lang), reviewInput(fixes), 8000, 180000, completer, {
+        dataDir: paths.dataDir,
+        throttleMode: 'wait',
+        clock: activeClock,
+        sleep,
+      })
       if ('refused' in r) {
         return `No review: ${r.refused}`
       }
@@ -352,7 +375,7 @@ export const runCommand = async ({
       }
 
       if (lower === '' || lower === 'help') {
-        const how = `/grammar ask [7d|30d|since 2026-10-01] <question>: ask ${modelName(s)} about your writing, with your kept fixes at hand.\n/grammar ask list|clear, /grammar ask memory on|off.`
+        const how = `/grammar ask [7d|30d|since 2026-10-01] <question>: ask ${modelName(s, s.reviewModel)} about your writing, with your kept fixes at hand.\n/grammar ask list|clear, /grammar ask memory on|off.`
         return `${how}\n\n${askList()}`
       }
       if (lower === 'list') {
@@ -400,6 +423,12 @@ export const runCommand = async ({
         4000,
         120000,
         completer,
+        {
+          dataDir: paths.dataDir,
+          throttleMode: 'wait',
+          clock: activeClock,
+          sleep,
+        },
       )
       if ('refused' in r) {
         return `No answer: ${r.refused}`
@@ -466,6 +495,8 @@ export const runCommand = async ({
           ...(paths.projectConfig && existsSync(paths.projectConfig) ? [`Project file: ${paths.projectConfig}`] : []),
           `enabled: ${s.enabled}`,
           `natural: ${s.natural}`,
+          `model: ${s.model}`,
+          `review_model: ${s.reviewModel}`,
           `language: ${s.language}`,
           `dialect: ${s.dialect}`,
           `min_words: ${s.minWords}`,
@@ -476,6 +507,8 @@ export const runCommand = async ({
           `ask_memory: ${s.askMemory}`,
           `display: ${s.display}`,
           `timeout_ms: ${s.timeoutMs}`,
+          `allow_agy_cli: ${s.allowAgyCli}`,
+          `agy_min_interval_ms: ${s.agyMinIntervalMs}`,
           `endpoint: ${s.endpoint || '(none)'}`,
           `endpoint_model: ${s.endpointModel || '(default)'}`,
           `endpoint_key: ${s.endpointKey ? '(set)' : '(none)'}`,
@@ -500,6 +533,8 @@ export const runCommand = async ({
       let hint = ''
       if (key === 'display' && parsed.value === 'statusline' && !isStatusLineActive(env)) {
         hint = '\nRun /grammar statusline install to configure Antigravity CLI statusLine.'
+      } else if (key === 'allow_agy_cli' && parsed.value === true) {
+        hint = `\nNote: agy -p calls are serialized and throttled (min ${s.agyMinIntervalMs} ms). Wrapping agy -p is unsupported on Antigravity consumer plans; prefer a local/API endpoint.`
       }
       return `Updated ${key} = ${shown} in ${paths.globalConfig}.${hint}`
     }

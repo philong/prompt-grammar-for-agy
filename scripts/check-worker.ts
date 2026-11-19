@@ -22,6 +22,7 @@ const main = async () => {
       lists,
       paths,
       now: job.now ?? Date.now(),
+      clock: Date.now,
     })
     if (outcome.skipped || effectiveDisplay === 'statusline') {
       return

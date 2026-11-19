@@ -3,27 +3,42 @@ import { typedPart } from './check'
 import type { Settings } from './config'
 
 export const ENDPOINT_IMPORT_PARALLEL = 3
+export const MIN_AGY_IMPORT_DELAY_MS = 2000
+export const DEFAULT_AGY_IMPORT_DELAY_MS = 5000
 
 export type ImportPolicy =
-  | { ok: true; parallel: number; delayMs: number }
+  | { ok: true; usesAgyCli: false; parallel: number; delayMs: number }
+  | { ok: true; usesAgyCli: true; parallel: 1; delayMs: number; warning: string }
   | { ok: false; error: string }
 
-/** Resolve concurrency, interval, and endpoint policy for transcript backfill. */
+/** Resolve concurrency, interval, and opt-in policy for transcript backfill. */
 export const resolveImportPolicy = (
-  settings: Pick<Settings, 'endpoint'>,
-  opts: { dryRun: boolean; delayMs?: number },
+  settings: Pick<Settings, 'endpoint' | 'agyMinIntervalMs'>,
+  opts: { dryRun: boolean; allowAgyCliFlag: boolean; delayMs?: number },
 ): ImportPolicy => {
-  if (!opts.dryRun && settings.endpoint === '') {
+  if (settings.endpoint !== '') {
+    return {
+      ok: true,
+      usesAgyCli: false,
+      parallel: ENDPOINT_IMPORT_PARALLEL,
+      delayMs: Math.max(0, opts.delayMs ?? 0),
+    }
+  }
+  if (!opts.dryRun && !opts.allowAgyCliFlag) {
     return {
       ok: false,
       error:
-        'No endpoint configured. Set an OpenAI-compatible endpoint first (/grammar config endpoint <url>, e.g. Ollama, llama.cpp, Google AI Studio, or OpenRouter).',
+        'Refusing bulk agy -p import without --allow-agy-cli (bulk headless agy -p calls are unsupported on Antigravity consumer plans). Configure an OpenAI-compatible endpoint (/grammar config endpoint <url>) or pass --allow-agy-cli for Pay-As-You-Go/Enterprise accounts.',
     }
   }
+  const baseDelay = Math.max(settings.agyMinIntervalMs, DEFAULT_AGY_IMPORT_DELAY_MS)
+  const delayMs = opts.delayMs !== undefined ? Math.max(MIN_AGY_IMPORT_DELAY_MS, opts.delayMs) : baseDelay
   return {
     ok: true,
-    parallel: ENDPOINT_IMPORT_PARALLEL,
-    delayMs: Math.max(0, opts.delayMs ?? 0),
+    usesAgyCli: true,
+    parallel: 1,
+    delayMs,
+    warning: `Warning: running serial throttled agy -p backfill (1 worker, ${delayMs} ms interval). Unsupported on consumer plans; verify transcripts do not mix Enterprise and personal accounts.`,
   }
 }
 

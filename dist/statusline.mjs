@@ -18,6 +18,11 @@ var normalizeDisplay = (value) => {
   }
   return DISPLAY_MODES.includes(norm) ? norm : undefined;
 };
+var DEFAULT_MODEL = "gemini-3.8-flash-low";
+var DEFAULT_REVIEW_MODEL = "gemini-3.8-flash-high";
+var DEFAULT_AGY_MIN_INTERVAL_MS = 5000;
+var MIN_AGY_INTERVAL_MS = 1000;
+var MAX_AGY_INTERVAL_MS = 300000;
 var AUTO = "auto";
 var ENGLISH = "English";
 var languageOf = (x) => {
@@ -43,6 +48,8 @@ var clamp = (value, min, max, fallback) => typeof value === "number" && Number.i
 var settingsFrom = (o = {}, env = process.env) => ({
   enabled: o.enabled !== false,
   natural: o.natural !== false,
+  model: typeof o.model === "string" && o.model.trim() !== "" ? o.model.trim() : DEFAULT_MODEL,
+  reviewModel: typeof o.review_model === "string" && o.review_model.trim() !== "" ? o.review_model.trim() : DEFAULT_REVIEW_MODEL,
   language: languageSetting(o.language) ?? ENGLISH,
   dialect: pick(o.dialect, ["any", "us", "uk"], "any"),
   minWords: clamp(o.min_words, 1, 50, 2),
@@ -53,6 +60,8 @@ var settingsFrom = (o = {}, env = process.env) => ({
   askMemory: o.ask_memory !== false,
   display: normalizeDisplay(o.display) ?? "reply",
   timeoutMs: clamp(o.timeout_ms, 2000, 120000, 120000),
+  allowAgyCli: typeof o.allow_agy_cli === "boolean" ? o.allow_agy_cli : /^(1|true|on|yes)$/i.test((env.PROMPT_GRAMMAR_ALLOW_AGY_CLI ?? "").trim()),
+  agyMinIntervalMs: clamp(o.agy_min_interval_ms, MIN_AGY_INTERVAL_MS, MAX_AGY_INTERVAL_MS, DEFAULT_AGY_MIN_INTERVAL_MS),
   endpoint: typeof o.endpoint === "string" ? o.endpoint.trim() : "",
   endpointModel: typeof o.endpoint_model === "string" ? o.endpoint_model.trim() : "",
   endpointKey: typeof o.endpoint_key === "string" && o.endpoint_key.trim() !== "" ? o.endpoint_key.trim() : (env.PROMPT_GRAMMAR_ENDPOINT_KEY ?? "").trim()
@@ -144,7 +153,7 @@ var loadConfigAndLists = (paths, env = process.env) => {
     }
   }
   const mergedRaw = { ...g.raw, ...projectRaw };
-  for (const key of ["endpoint", "endpoint_model", "endpoint_key"]) {
+  for (const key of ["endpoint", "endpoint_model", "endpoint_key", "allow_agy_cli", "agy_min_interval_ms"]) {
     if (g.raw[key] !== undefined) {
       mergedRaw[key] = g.raw[key];
     } else {

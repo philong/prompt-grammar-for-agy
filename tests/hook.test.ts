@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 import { runCommand } from '../src/commands'
 import { resolvePaths } from '../src/config'
 import { handleHook } from '../src/hook-handler'
-import { ENDPOINT_REQUIRED_MESSAGE, INTERNAL_ENV } from '../src/providers'
+import { AGY_GATE_MESSAGE, INTERNAL_ENV } from '../src/providers'
 import type { Completer } from '../src/providers'
 import { appendPending, loadSession, readHistoryFile, readInflight, saveInflight, saveStatusLine } from '../src/state'
 import { buildStatusLineCommand, renderStatusLine } from '../src/statusline'
@@ -19,15 +19,13 @@ const NOW = Date.UTC(2026, 9, 30, 12)
 
 beforeEach(() => {
   tmpDir = mkdtempSync(join(tmpdir(), 'prompt-grammar-test-'))
-  const configDir = join(tmpDir, 'config')
-  mkdirSync(configDir, { recursive: true })
-  writeFileSync(join(configDir, 'grammar.json'), JSON.stringify({ endpoint: 'http://mock.local', endpoint_model: 'mock-model' }))
   env = {
     HOME: tmpDir,
-    PROMPT_GRAMMAR_CONFIG_DIR: configDir,
+    PROMPT_GRAMMAR_CONFIG_DIR: join(tmpDir, 'config'),
     PLUGIN_DATA: join(tmpDir, 'data'),
     PLUGIN_ROOT: join(tmpDir, 'plugin'),
     AGY_CLI_SETTINGS: join(tmpDir, 'agy-settings.json'),
+    PROMPT_GRAMMAR_ALLOW_AGY_CLI: '1',
   }
 })
 
@@ -186,11 +184,11 @@ describe('/grammar commands', () => {
   test('config, ignore, stats, review, ask memory, and history commands work end-to-end', async () => {
     const paths = resolvePaths(undefined, env)
 
-    const cfg = await runCommand({ args: 'config endpoint_model qwen2.5:7b', conversationId: 'cmd1', paths, now: NOW, env })
-    expect(cfg).toContain('Updated endpoint_model = qwen2.5:7b')
+    const cfg = await runCommand({ args: 'config model gpt-oss-120b-medium', conversationId: 'cmd1', paths, now: NOW, env })
+    expect(cfg).toContain('Updated model = gpt-oss-120b-medium')
 
     const help = await runCommand({ args: 'help', conversationId: 'cmd1', paths, now: NOW, env })
-    expect(help).toContain('qwen2.5:7b')
+    expect(help).toContain('gpt-oss-120b-medium')
 
     const add = await runCommand({ args: 'ignore add kubectl, pull request', conversationId: 'cmd1', paths, now: NOW, env })
     expect(add).toContain('"kubectl"')
@@ -719,61 +717,114 @@ describe('statusline display mode', () => {
   })
 })
 
-describe('endpoint requirement and live HTTP endpoint', () => {
-  test('skips hooks and refuses coaching cleanly when endpoint is unset', async () => {
-    const emptyEnv: Record<string, string | undefined> = { ...env, PROMPT_GRAMMAR_CONFIG_DIR: join(tmpDir, 'empty-config') }
-    const paths = resolvePaths(undefined, emptyEnv)
+describe('agy -p gating and throttling', () => {
+  test('gates agy -p by default in hooks, async worker spawning, and coaching commands', async () => {
+    const gatedEnv: Record<string, string | undefined> = { ...env, PROMPT_GRAMMAR_ALLOW_AGY_CLI: undefined }
+    const paths = resolvePaths(undefined, gatedEnv)
     const m = mockCompleter('{"english":true,"fixes":[{"from":"appea","to":"appear","why":"typo","kind":"spelling"}],"natural":null}')
 
     // 1) Sync PreInvocation skips silently with 0 completer calls and 0 failures.
     const syncOut = await handleHook(
       { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'gate1', lastUserInput: 'it should appea here' },
-      { env: emptyEnv, completer: m.fn, now: NOW },
+      { env: gatedEnv, completer: m.fn, now: NOW },
     )
     expect(syncOut).toEqual({})
     expect(m.prompts.length).toBe(0)
     expect(loadSession(paths.dataDir, 'gate1', NOW).fails).toBe(0)
 
-    // 2) Async/statusline PreInvocation does not spawn detached workers when endpoint is unset.
-    mkdirSync(join(emptyEnv.PLUGIN_ROOT!, 'dist'), { recursive: true })
-    writeFileSync(join(emptyEnv.PLUGIN_ROOT!, 'dist', 'check-worker.mjs'), '// stub')
-    await runCommand({ args: 'config display system', conversationId: 'gate1', paths, now: NOW, env: emptyEnv })
+    // 2) Async/statusline PreInvocation does not spawn detached workers when gated.
+    mkdirSync(join(gatedEnv.PLUGIN_ROOT!, 'dist'), { recursive: true })
+    writeFileSync(join(gatedEnv.PLUGIN_ROOT!, 'dist', 'check-worker.mjs'), '// stub')
+    await runCommand({ args: 'config display system', conversationId: 'gate1', paths, now: NOW, env: gatedEnv })
     const spawned: string[] = []
     const asyncOut = await handleHook(
       { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'gate1', lastUserInput: 'it should appea here' },
-      { env: emptyEnv, now: NOW + 10_000, spawnWorker: (_s, job) => spawned.push(job) },
+      { env: gatedEnv, now: NOW + 10_000, spawnWorker: (_s, job) => spawned.push(job) },
     )
     expect(asyncOut).toEqual({})
     expect(spawned.length).toBe(0)
 
-    // 3) /grammar help and /grammar on explain waiting-for-endpoint state.
-    const help = await runCommand({ args: 'help', conversationId: 'gate1', paths, now: NOW, env: emptyEnv })
-    expect(help).toContain('waiting for endpoint')
-    const onOut = await runCommand({ args: 'on', conversationId: 'gate1', paths, now: NOW, env: emptyEnv })
-    expect(onOut).toContain('waiting for endpoint')
+    // 3) /grammar help and /grammar on explain waiting-for-provider state.
+    const help = await runCommand({ args: 'help', conversationId: 'gate1', paths, now: NOW, env: gatedEnv })
+    expect(help).toContain('waiting for provider')
+    const onOut = await runCommand({ args: 'on', conversationId: 'gate1', paths, now: NOW, env: gatedEnv })
+    expect(onOut).toContain('waiting for provider')
 
-    // 4) /grammar ask and /grammar review refuse clearly with ENDPOINT_REQUIRED_MESSAGE.
-    const askOut = await runCommand({ args: 'ask why did I miss articles?', conversationId: 'gate1', paths, now: NOW, env: emptyEnv, completer: m.fn })
-    expect(askOut).toContain(ENDPOINT_REQUIRED_MESSAGE)
+    // 4) /grammar ask and /grammar review refuse clearly with AGY_GATE_MESSAGE.
+    const askOut = await runCommand({ args: 'ask why did I miss articles?', conversationId: 'gate1', paths, now: NOW, env: gatedEnv, completer: m.fn })
+    expect(askOut).toContain(AGY_GATE_MESSAGE)
     expect(m.prompts.length).toBe(0)
 
-    // Seed 20 fixes via temporary endpoint in reply mode, then unset endpoint to verify /grammar review refusal.
-    await runCommand({ args: 'config display reply', conversationId: 'gate1', paths, now: NOW, env: emptyEnv })
-    await runCommand({ args: 'config endpoint http://mock.local', conversationId: 'gate1', paths, now: NOW, env: emptyEnv })
+    // Seed 20 fixes via opt-in in reply mode then drop env opt-in to verify /grammar review refusal.
+    await runCommand({ args: 'config display reply', conversationId: 'gate1', paths, now: NOW, env: gatedEnv })
     for (let i = 0; i < 20; i++) {
       await handleHook(
         { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'gate1', lastUserInput: `it will appea here ${i}` },
-        { env: emptyEnv, completer: m.fn, now: NOW - (20 - i) * 60_000 },
+        { env: { ...gatedEnv, PROMPT_GRAMMAR_ALLOW_AGY_CLI: '1' }, completer: m.fn, now: NOW - (20 - i) * 60_000 },
       )
     }
-    await runCommand({ args: 'config endpoint unset', conversationId: 'gate1', paths, now: NOW, env: emptyEnv })
-    const revOut = await runCommand({ args: 'review', conversationId: 'gate1', paths, now: NOW, env: emptyEnv, completer: m.fn })
-    expect(revOut).toContain(ENDPOINT_REQUIRED_MESSAGE)
+    const revOut = await runCommand({ args: 'review', conversationId: 'gate1', paths, now: NOW, env: gatedEnv, completer: m.fn })
+    expect(revOut).toContain(AGY_GATE_MESSAGE)
+
+    // 5) /grammar config allow_agy_cli true persists opt-in and shows ToS/throttle note.
+    const optIn = await runCommand({ args: 'config allow_agy_cli true', conversationId: 'gate1', paths, now: NOW, env: gatedEnv })
+    expect(optIn).toContain('Updated allow_agy_cli = true')
+    expect(optIn).toContain('serialized and throttled')
   })
 
-  test('calls configured OpenAI-compatible HTTP endpoint end-to-end', async () => {
-    const freshEnv: Record<string, string | undefined> = { ...env, PROMPT_GRAMMAR_CONFIG_DIR: join(tmpDir, 'http-config') }
-    const paths = resolvePaths(undefined, freshEnv)
+  test('throttles rapid live PreInvocation calls without incrementing session.fails and lets coaching wait through cooldown', async () => {
+    const gatedEnv: Record<string, string | undefined> = { ...env, PROMPT_GRAMMAR_ALLOW_AGY_CLI: undefined }
+    const paths = resolvePaths(undefined, gatedEnv)
+    await runCommand({ args: 'config allow_agy_cli true', conversationId: 'thr1', paths, now: NOW, env: gatedEnv })
+    await runCommand({ args: 'config agy_min_interval_ms 5000', conversationId: 'thr1', paths, now: NOW, env: gatedEnv })
+
+    const m = mockCompleter('{"english":true,"fixes":[{"from":"appea","to":"appear","why":"typo","kind":"spelling"}],"natural":null}')
+    const first = await handleHook(
+      { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'thr1', lastUserInput: 'it should appea here' },
+      { env: gatedEnv, completer: m.fn, now: NOW },
+    )
+    expect((first.injectSteps?.[0] as { systemMessage?: { systemMessage: string } })?.systemMessage?.systemMessage).toContain('~~appea~~ **appear**')
+
+    // Rapid follow-up within 5000 ms is skipped silently without incrementing fails.
+    const second = await handleHook(
+      { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'thr1', lastUserInput: 'it should appea again' },
+      { env: gatedEnv, completer: m.fn, now: NOW + 1500 },
+    )
+    expect(second).toEqual({})
+    expect(m.prompts.length).toBe(1)
+    expect(loadSession(paths.dataDir, 'thr1', NOW + 1500).fails).toBe(0)
+
+    // After cooldown elapses, live check runs again.
+    const third = await handleHook(
+      { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'thr1', lastUserInput: 'it should appea later' },
+      { env: gatedEnv, completer: m.fn, now: NOW + 6000 },
+    )
+    expect((third.injectSteps?.[0] as { systemMessage?: { systemMessage: string } })?.systemMessage?.systemMessage).toContain('~~appea~~ **appear**')
+    expect(m.prompts.length).toBe(2)
+
+    // /grammar ask waits through cooldown using fake clock + sleep and succeeds.
+    let fakeNow = NOW + 7000
+    const sleeps: number[] = []
+    const coach = mockCompleter('Use "appear" instead of "appea".')
+    const askOut = await runCommand({
+      args: 'ask explain my typo',
+      conversationId: 'thr1',
+      paths,
+      clock: () => fakeNow,
+      sleep: async ms => {
+        sleeps.push(ms)
+        fakeNow += ms
+      },
+      completer: coach.fn,
+      env: gatedEnv,
+    })
+    expect(sleeps).toEqual([4000])
+    expect(askOut).toContain('Use "appear" instead of "appea".')
+  })
+
+  test('external endpoint runs un-gated and un-throttled even when allow_agy_cli is false', async () => {
+    const gatedEnv: Record<string, string | undefined> = { ...env, PROMPT_GRAMMAR_ALLOW_AGY_CLI: undefined }
+    const paths = resolvePaths(undefined, gatedEnv)
     let hits = 0
     const server = createServer((_req, res) => {
       hits += 1
@@ -797,16 +848,16 @@ describe('endpoint requirement and live HTTP endpoint', () => {
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     try {
       const addr = server.address() as { port: number }
-      await runCommand({ args: `config endpoint http://127.0.0.1:${addr.port}`, conversationId: 'ep1', paths, now: NOW, env: freshEnv })
-      await runCommand({ args: 'config endpoint_model local-test', conversationId: 'ep1', paths, now: NOW, env: freshEnv })
+      await runCommand({ args: `config endpoint http://127.0.0.1:${addr.port}`, conversationId: 'ep1', paths, now: NOW, env: gatedEnv })
+      await runCommand({ args: 'config endpoint_model local-test', conversationId: 'ep1', paths, now: NOW, env: gatedEnv })
 
       const r1 = await handleHook(
         { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'ep1', lastUserInput: 'it should appea here' },
-        { env: freshEnv, now: NOW },
+        { env: gatedEnv, now: NOW },
       )
       const r2 = await handleHook(
         { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'ep1', lastUserInput: 'it should appea now' },
-        { env: freshEnv, now: NOW + 10 },
+        { env: gatedEnv, now: NOW + 10 },
       )
       expect((r1.injectSteps?.[0] as { systemMessage?: { systemMessage: string } })?.systemMessage?.systemMessage).toContain('~~appea~~ **appear**')
       expect((r2.injectSteps?.[0] as { systemMessage?: { systemMessage: string } })?.systemMessage?.systemMessage).toContain('~~appea~~ **appear**')

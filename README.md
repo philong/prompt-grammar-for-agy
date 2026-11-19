@@ -1,6 +1,6 @@
 # prompt-grammar
 
-An [Antigravity](https://antigravity.google) plugin that proofreads each prompt you send, shows grammar fixes inline, keeps your mistakes over time for `/grammar stats`, `/grammar review`, and `/grammar ask`, and works with any OpenAI-compatible endpoint (Ollama, llama.cpp, LM Studio, Google AI Studio, OpenRouter).
+An [Antigravity](https://antigravity.google) plugin that proofreads each prompt you send, shows grammar fixes inline, keeps your mistakes over time for `/grammar stats`, `/grammar review`, and `/grammar ask`, and works with any OpenAI-compatible endpoint (local llama.cpp/Ollama, OpenRouter, Google AI Studio) or opt-in `agy -p` (`agy models`) for Pay-As-You-Go / Enterprise accounts.
 
 Ported from [jaklimoff/claude-grammar](https://github.com/jaklimoff/claude-grammar) (v1.7.0, MIT).
 
@@ -23,7 +23,7 @@ Requires Node.js (v20+) on `PATH` for the bundled `dist/hook.mjs` hook runtime (
 
 ## Setup (required before first check)
 
-**No prompts are sent to any model until you configure an OpenAI-compatible `endpoint`** (works with local servers or cloud APIs):
+`allow_agy_cli` defaults to `false` for Antigravity consumer ToS compliance, so **no prompts are sent to any model until you configure a provider**:
 
 - **Local OpenAI-compatible server** (Ollama, llama.cpp, LM Studio):
   ```text
@@ -38,6 +38,7 @@ Requires Node.js (v20+) on `PATH` for the bundled `dist/hook.mjs` hook runtime (
   /grammar config endpoint https://generativelanguage.googleapis.com/v1beta/openai
   /grammar config endpoint_model gemini-2.5-flash-lite
   ```
+- **Pay-As-You-Go / Gemini Enterprise only** (opt in to `agy -p`): `/grammar config allow_agy_cli true`
 
 ## Use
 
@@ -68,17 +69,21 @@ Periods accept `7d`, `30d`, or `since 2026-10-01` (UTC days). You can also run a
 
 ```bash
 node dist/cli.mjs stats 7d
-node dist/cli.mjs config endpoint http://localhost:11434
+node dist/cli.mjs config model gpt-oss-120b-medium
 ```
 
 ## Settings
 
-Stored in `~/.gemini/config/grammar.json` (and optionally overridden per project in `.agents/grammar.json`, except `endpoint`, `endpoint_model`, and `endpoint_key`). Update via `/grammar config <key> <value>`:
+Stored in `~/.gemini/config/grammar.json` (and optionally overridden per project in `.agents/grammar.json`, except `endpoint`, `endpoint_model`, `endpoint_key`, `allow_agy_cli`, and `agy_min_interval_ms`). Update via `/grammar config <key> <value>`:
+
+> **Antigravity Terms of Service:** Wrapping `agy -p` is unsupported on Antigravity consumer plans, so `allow_agy_cli` defaults to `false`. Configure an `endpoint` (e.g., local llama.cpp/Ollama or an API key endpoint), or opt in with `allow_agy_cli: true` only on Pay-As-You-Go / Gemini Enterprise accounts (`agy -p` calls are serialized and throttled via `agy_min_interval_ms`).
 
 | Setting | Default | What it does |
 |---|---|---|
 | `enabled` | `true` | Enable or disable prompt checking. |
 | `natural` | `true` | Include native-speaker phrasing rewrites when clearly unidiomatic. |
+| `model` | `gemini-3.8-flash-low` | Any model ID from `agy models` (used when `endpoint` is unset and `allow_agy_cli` is `true`). |
+| `review_model` | `gemini-3.8-flash-high` | Stronger model for `/grammar review` and `/grammar ask` (falls back to `model` if unavailable). |
 | `language` | `English` | Language name (`French`, `German`, ...), comma-separated list (`English, French`), or `auto`. |
 | `dialect` | `any` | For English: `any`, `us`, or `uk`. |
 | `min_words` | `2` | Skip short prompts (`ok`, `yes`, `continue`). |
@@ -89,7 +94,9 @@ Stored in `~/.gemini/config/grammar.json` (and optionally overridden per project
 | `ask_memory` | `true` | Remember last 5 asks/reviews per session for follow-ups. |
 | `display` | `reply` | `reply` (sync, appended to current reply), `auto` (`statusline` in Antigravity CLI when installed, `reply` in IDE/Desktop), `async` (0 ms background check, appended visibly on next reply), `system` (0 ms background check, injected as system row), `statusline` (0 ms async CLI status bar with ANSI colors, 0 model tokens), or `user_markdown` (panics in `agy` 1.5.12 with `type mismatch: cannot convert string to message`; kept for future `agy` versions). |
 | `timeout_ms` | `120000` | Timeout (ms) for live prompt checks. |
-| `endpoint` | `""` | OpenAI-compatible API URL (Ollama, llama.cpp, LM Studio, Google AI Studio, OpenRouter). |
+| `allow_agy_cli` | `false` | Opt in to invoke `agy -p` when `endpoint` is unset (or set `PROMPT_GRAMMAR_ALLOW_AGY_CLI=1`; ignored in `.agents/grammar.json`). |
+| `agy_min_interval_ms` | `5000` | Minimum interval (ms, `1000..300000`) between serialized `agy -p` calls across processes (ignored in `.agents/grammar.json`). |
+| `endpoint` | `""` | OpenAI-compatible API URL (llama.cpp, Ollama, LM Studio, OpenRouter) to use instead of `agy -p`. |
 | `endpoint_model` | `""` | Model ID for `endpoint` (empty uses server default). |
 | `endpoint_key` | `""` | Bearer token for `endpoint` (or set `PROMPT_GRAMMAR_ENDPOINT_KEY` env var). |
 
@@ -131,11 +138,12 @@ Add `ignore`, `skip`, and per-project `history` in `~/.gemini/config/grammar.jso
 
 ## Import past Antigravity prompts
 
-Backfill history from existing Antigravity transcripts (`~/.gemini/antigravity-cli/brain/`) using your configured `endpoint`:
+Backfill history from existing Antigravity transcripts (`~/.gemini/antigravity-cli/brain/`). Live backfill uses your configured `endpoint` (`3` workers), or requires `--allow-agy-cli` to run serial throttled `agy -p` batches (`1` worker, `>= 2000` ms delay, Pay-As-You-Go / Enterprise accounts only):
 
 ```bash
 bun scripts/import-history.ts --dry-run
 bun scripts/import-history.ts --days 30
+bun scripts/import-history.ts --days 30 --allow-agy-cli --delay-ms 5000
 ```
 
 ## Development

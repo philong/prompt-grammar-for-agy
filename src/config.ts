@@ -22,9 +22,19 @@ export const normalizeDisplay = (value: unknown): DisplayMode | undefined => {
   return DISPLAY_MODES.includes(norm as DisplayMode) ? (norm as DisplayMode) : undefined
 }
 
+export const DEFAULT_MODEL = 'gemini-3.8-flash-low'
+export const DEFAULT_REVIEW_MODEL = 'gemini-3.8-flash-high'
+export const DEFAULT_AGY_MIN_INTERVAL_MS = 5000
+export const MIN_AGY_INTERVAL_MS = 1000
+export const MAX_AGY_INTERVAL_MS = 300_000
+
 export type Settings = {
   enabled: boolean
   natural: boolean
+  /** Any model ID from `agy models` (e.g., gemini-3.8-flash-low, gpt-oss-120b-medium, claude-sonnet-5-5-low). */
+  model: string
+  /** Stronger model for /grammar review and /grammar ask; falls back to `model` when unavailable. */
+  reviewModel: string
   language: string
   dialect: Dialect
   minWords: number
@@ -37,7 +47,11 @@ export type Settings = {
   display: DisplayMode
   /** Max time (ms) a live prompt check waits before skipping without blocking the prompt. */
   timeoutMs: number
-  /** OpenAI-compatible API URL (Ollama, llama.cpp, LM Studio, Google AI Studio, OpenRouter). */
+  /** Opt-in to invoke `agy -p` when `endpoint` is unset (disabled by default for Antigravity consumer ToS compliance). */
+  allowAgyCli: boolean
+  /** Minimum interval (ms) between `agy -p` calls across processes. */
+  agyMinIntervalMs: number
+  /** Optional OpenAI-compatible API URL (llama.cpp, Ollama, LM Studio, OpenRouter). Overrides `agy -p`. */
   endpoint: string
   endpointModel: string
   endpointKey: string
@@ -113,6 +127,8 @@ const clamp = (value: unknown, min: number, max: number, fallback: number) =>
 export const settingsFrom = (o: Record<string, unknown> = {}, env: Record<string, string | undefined> = process.env): Settings => ({
   enabled: o.enabled !== false,
   natural: o.natural !== false,
+  model: typeof o.model === 'string' && o.model.trim() !== '' ? o.model.trim() : DEFAULT_MODEL,
+  reviewModel: typeof o.review_model === 'string' && o.review_model.trim() !== '' ? o.review_model.trim() : DEFAULT_REVIEW_MODEL,
   language: languageSetting(o.language) ?? ENGLISH,
   dialect: pick(o.dialect, ['any', 'us', 'uk'] as const, 'any'),
   minWords: clamp(o.min_words, 1, 50, 2),
@@ -123,6 +139,11 @@ export const settingsFrom = (o: Record<string, unknown> = {}, env: Record<string
   askMemory: o.ask_memory !== false,
   display: normalizeDisplay(o.display) ?? 'reply',
   timeoutMs: clamp(o.timeout_ms, 2000, 120000, 120000),
+  allowAgyCli:
+    typeof o.allow_agy_cli === 'boolean'
+      ? o.allow_agy_cli
+      : /^(1|true|on|yes)$/i.test((env.PROMPT_GRAMMAR_ALLOW_AGY_CLI ?? '').trim()),
+  agyMinIntervalMs: clamp(o.agy_min_interval_ms, MIN_AGY_INTERVAL_MS, MAX_AGY_INTERVAL_MS, DEFAULT_AGY_MIN_INTERVAL_MS),
   endpoint: typeof o.endpoint === 'string' ? o.endpoint.trim() : '',
   endpointModel: typeof o.endpoint_model === 'string' ? o.endpoint_model.trim() : '',
   endpointKey:
@@ -321,9 +342,9 @@ export const loadConfigAndLists = (
     }
   }
 
-  // Project settings can override global settings except endpoint and auth for safety.
+  // Project settings can override global settings except endpoint/auth and agy -p opt-in/throttle for safety.
   const mergedRaw: Record<string, unknown> = { ...g.raw, ...projectRaw }
-  for (const key of ['endpoint', 'endpoint_model', 'endpoint_key']) {
+  for (const key of ['endpoint', 'endpoint_model', 'endpoint_key', 'allow_agy_cli', 'agy_min_interval_ms']) {
     if (g.raw[key] !== undefined) {
       mergedRaw[key] = g.raw[key]
     } else {
@@ -360,6 +381,8 @@ export const writeGlobalField = (globalConfigPath: string, key: string, value: u
 export const CONFIG_KEYS = [
   'enabled',
   'natural',
+  'model',
+  'review_model',
   'language',
   'dialect',
   'min_words',
@@ -370,6 +393,8 @@ export const CONFIG_KEYS = [
   'ask_memory',
   'display',
   'timeout_ms',
+  'allow_agy_cli',
+  'agy_min_interval_ms',
   'endpoint',
   'endpoint_model',
   'endpoint_key',

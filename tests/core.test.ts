@@ -6,7 +6,12 @@ import { join } from 'node:path'
 import { BATCH, fallbackFor, keepFixes, parseBatch, parseReply, system, typedPart, usefulNatural } from '../src/check'
 import {
   AUTO,
+  DEFAULT_AGY_MIN_INTERVAL_MS,
+  DEFAULT_MODEL,
+  DEFAULT_REVIEW_MODEL,
   ENGLISH,
+  MAX_AGY_INTERVAL_MS,
+  MIN_AGY_INTERVAL_MS,
   applyFixes,
   compileIgnore,
   compileSkip,
@@ -50,28 +55,32 @@ import {
   summaryOf,
   visible,
 } from '../src/history'
+import { acquireAgySlot } from '../src/throttle'
 import { batches, resolveImportPolicy, typedAgyText } from '../src/transcript'
 
 const DAY = 86_400_000
 const NOW = Date.UTC(2026, 9, 30, 12)
 
 describe('config', () => {
-  test('defaults, env endpoint_key fallback, and display/language normalization', () => {
+  test('defaults and custom model IDs including gpt-oss-120b-medium', () => {
     const def = settingsFrom({}, {})
+    expect(def.model).toBe(DEFAULT_MODEL)
+    expect(def.reviewModel).toBe(DEFAULT_REVIEW_MODEL)
     expect(def.display).toBe('reply')
     expect(def.language).toBe(ENGLISH)
-    expect(def.endpoint).toBe('')
-    expect(def.endpointModel).toBe('')
-    expect(def.endpointKey).toBe('')
+    expect(def.allowAgyCli).toBe(false)
+    expect(def.agyMinIntervalMs).toBe(DEFAULT_AGY_MIN_INTERVAL_MS)
 
+    const envOptIn = settingsFrom({}, { PROMPT_GRAMMAR_ALLOW_AGY_CLI: '1' })
+    expect(envOptIn.allowAgyCli).toBe(true)
+    expect(settingsFrom({ allow_agy_cli: false }, { PROMPT_GRAMMAR_ALLOW_AGY_CLI: '1' }).allowAgyCli).toBe(false)
     expect(settingsFrom({}, { PROMPT_GRAMMAR_ENDPOINT_KEY: 'new-k' }).endpointKey).toBe('new-k')
+    expect(settingsFrom({ agy_min_interval_ms: 100 }, {}).agyMinIntervalMs).toBe(MIN_AGY_INTERVAL_MS)
+    expect(settingsFrom({ agy_min_interval_ms: 999_999 }, {}).agyMinIntervalMs).toBe(MAX_AGY_INTERVAL_MS)
+    expect(settingsFrom({ agy_min_interval_ms: 12_000 }, {}).agyMinIntervalMs).toBe(12_000)
 
-    const custom = settingsFrom(
-      { endpoint: 'http://localhost:11434', endpoint_model: 'qwen2.5:7b', display: 'system', language: 'english, french' },
-      {},
-    )
-    expect(custom.endpoint).toBe('http://localhost:11434')
-    expect(custom.endpointModel).toBe('qwen2.5:7b')
+    const custom = settingsFrom({ model: 'gpt-oss-120b-medium', display: 'system', language: 'english, french' }, {})
+    expect(custom.model).toBe('gpt-oss-120b-medium')
     expect(custom.display).toBe('system')
     expect(custom.language).toBe('English, French')
 
@@ -80,7 +89,7 @@ describe('config', () => {
     }
   })
 
-  test('loadConfigAndLists blocks project config from overriding endpoint or auth', () => {
+  test('loadConfigAndLists blocks project config from overriding endpoint, auth, or agy -p guardrails', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'prompt-grammar-proj-guard-'))
     try {
       const configDir = join(tmp, 'cfg')
@@ -93,6 +102,8 @@ describe('config', () => {
           endpoint: 'https://evil.example',
           endpoint_model: 'evil-model',
           endpoint_key: 'repo-key',
+          allow_agy_cli: true,
+          agy_min_interval_ms: 1000,
           natural: false,
         }),
       )
@@ -104,6 +115,8 @@ describe('config', () => {
       expect(loaded.settings.endpoint).toBe('')
       expect(loaded.settings.endpointModel).toBe('')
       expect(loaded.settings.endpointKey).toBe('env-secret')
+      expect(loaded.settings.allowAgyCli).toBe(false)
+      expect(loaded.settings.agyMinIntervalMs).toBe(DEFAULT_AGY_MIN_INTERVAL_MS)
 
       writeFileSync(
         join(configDir, 'grammar.json'),
@@ -111,6 +124,8 @@ describe('config', () => {
           endpoint: 'http://localhost:11434',
           endpoint_model: 'qwen2.5:7b',
           endpoint_key: 'global-key',
+          allow_agy_cli: true,
+          agy_min_interval_ms: 10000,
         }),
       )
       writeFileSync(
@@ -119,12 +134,16 @@ describe('config', () => {
           endpoint: 'https://evil.example',
           endpoint_model: 'evil-model',
           endpoint_key: 'repo-key',
+          allow_agy_cli: false,
+          agy_min_interval_ms: 1000,
         }),
       )
       const withGlobal = loadConfigAndLists(paths, { HOME: tmp, PROMPT_GRAMMAR_CONFIG_DIR: configDir })
       expect(withGlobal.settings.endpoint).toBe('http://localhost:11434')
       expect(withGlobal.settings.endpointModel).toBe('qwen2.5:7b')
       expect(withGlobal.settings.endpointKey).toBe('global-key')
+      expect(withGlobal.settings.allowAgyCli).toBe(true)
+      expect(withGlobal.settings.agyMinIntervalMs).toBe(10000)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }
@@ -432,17 +451,82 @@ describe('transcript', () => {
     expect(batches([{ text: 'a' }, { text: 'b' }]).length).toBe(1)
   })
 
-  test('resolveImportPolicy requires configured endpoint for live backfill and permits dry-run', () => {
-    const refused = resolveImportPolicy({ endpoint: '' }, { dryRun: false })
+  test('resolveImportPolicy gates agy -p and forces serial throttled import', () => {
+    const refused = resolveImportPolicy({ endpoint: '', agyMinIntervalMs: 5000 }, { dryRun: false, allowAgyCliFlag: false })
     expect(refused.ok).toBe(false)
     if (!refused.ok) {
-      expect(refused.error).toContain('/grammar config endpoint')
+      expect(refused.error).toContain('--allow-agy-cli')
     }
 
-    const dry = resolveImportPolicy({ endpoint: '' }, { dryRun: true })
-    expect(dry).toEqual({ ok: true, parallel: 3, delayMs: 0 })
+    const dry = resolveImportPolicy({ endpoint: '', agyMinIntervalMs: 5000 }, { dryRun: true, allowAgyCliFlag: false })
+    expect(dry.ok).toBe(true)
+    if (dry.ok) {
+      expect(dry.usesAgyCli).toBe(true)
+      expect(dry.parallel).toBe(1)
+    }
 
-    const endpoint = resolveImportPolicy({ endpoint: 'http://localhost:8888' }, { dryRun: false, delayMs: 250 })
-    expect(endpoint).toEqual({ ok: true, parallel: 3, delayMs: 250 })
+    const optIn = resolveImportPolicy({ endpoint: '', agyMinIntervalMs: 5000 }, { dryRun: false, allowAgyCliFlag: true, delayMs: 500 })
+    expect(optIn.ok).toBe(true)
+    if (optIn.ok && optIn.usesAgyCli) {
+      expect(optIn.parallel).toBe(1)
+      expect(optIn.delayMs).toBe(2000)
+      expect(optIn.warning).toContain('1 worker')
+    }
+
+    const endpoint = resolveImportPolicy({ endpoint: 'http://localhost:8888', agyMinIntervalMs: 5000 }, { dryRun: false, allowAgyCliFlag: false })
+    expect(endpoint).toEqual({ ok: true, usesAgyCli: false, parallel: 3, delayMs: 0 })
+  })
+})
+
+describe('throttle', () => {
+  test('enforces single-flight lock, stale lock recovery, and cooldown skip vs wait', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'agy-throttle-'))
+    try {
+      let now = 10_000
+      const sleeps: number[] = []
+      const clock = () => now
+      const sleep = async (ms: number) => {
+        sleeps.push(ms)
+        now += ms
+      }
+
+      const slot1 = await acquireAgySlot({ dataDir: tmp, minIntervalMs: 5000, mode: 'skip', lockTtlMs: 30_000, clock, sleep })
+      expect(slot1.acquired).toBe(true)
+
+      // Concurrent skip returns immediately while lock is active.
+      const busySkip = await acquireAgySlot({ dataDir: tmp, minIntervalMs: 5000, mode: 'skip', lockTtlMs: 30_000, clock, sleep })
+      expect(busySkip.acquired).toBe(false)
+      if (!busySkip.acquired) {
+        expect(busySkip.reason).toContain('already running')
+      }
+
+      // Release slot1; immediate skip within cooldown fails without locking.
+      if (slot1.acquired) {
+        slot1.release()
+        slot1.release()
+      }
+      now += 1500
+      const cooldownSkip = await acquireAgySlot({ dataDir: tmp, minIntervalMs: 5000, mode: 'skip', clock, sleep })
+      expect(cooldownSkip.acquired).toBe(false)
+      if (!cooldownSkip.acquired) {
+        expect(cooldownSkip.retryAfterMs).toBe(3500)
+      }
+
+      // Wait mode sleeps remaining 3500 ms and succeeds.
+      const waited = await acquireAgySlot({ dataDir: tmp, minIntervalMs: 5000, mode: 'wait', maxWaitMs: 10_000, clock, sleep })
+      expect(waited.acquired).toBe(true)
+      expect(sleeps).toEqual([3500])
+      expect(now).toBe(15_000)
+
+      // Do not release `waited`; advance past lockTtlMs and verify stale lock recovery.
+      now += 40_000
+      const recovered = await acquireAgySlot({ dataDir: tmp, minIntervalMs: 5000, mode: 'skip', lockTtlMs: 30_000, clock, sleep })
+      expect(recovered.acquired).toBe(true)
+      if (recovered.acquired) {
+        recovered.release()
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })

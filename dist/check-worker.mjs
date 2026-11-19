@@ -15,6 +15,11 @@ var normalizeDisplay = (value) => {
   }
   return DISPLAY_MODES.includes(norm) ? norm : undefined;
 };
+var DEFAULT_MODEL = "gemini-3.8-flash-low";
+var DEFAULT_REVIEW_MODEL = "gemini-3.8-flash-high";
+var DEFAULT_AGY_MIN_INTERVAL_MS = 5000;
+var MIN_AGY_INTERVAL_MS = 1000;
+var MAX_AGY_INTERVAL_MS = 300000;
 var AUTO = "auto";
 var ENGLISH = "English";
 var languageOf = (x) => {
@@ -55,6 +60,8 @@ var clamp = (value, min, max, fallback) => typeof value === "number" && Number.i
 var settingsFrom = (o = {}, env = process.env) => ({
   enabled: o.enabled !== false,
   natural: o.natural !== false,
+  model: typeof o.model === "string" && o.model.trim() !== "" ? o.model.trim() : DEFAULT_MODEL,
+  reviewModel: typeof o.review_model === "string" && o.review_model.trim() !== "" ? o.review_model.trim() : DEFAULT_REVIEW_MODEL,
   language: languageSetting(o.language) ?? ENGLISH,
   dialect: pick(o.dialect, ["any", "us", "uk"], "any"),
   minWords: clamp(o.min_words, 1, 50, 2),
@@ -65,6 +72,8 @@ var settingsFrom = (o = {}, env = process.env) => ({
   askMemory: o.ask_memory !== false,
   display: normalizeDisplay(o.display) ?? "reply",
   timeoutMs: clamp(o.timeout_ms, 2000, 120000, 120000),
+  allowAgyCli: typeof o.allow_agy_cli === "boolean" ? o.allow_agy_cli : /^(1|true|on|yes)$/i.test((env.PROMPT_GRAMMAR_ALLOW_AGY_CLI ?? "").trim()),
+  agyMinIntervalMs: clamp(o.agy_min_interval_ms, MIN_AGY_INTERVAL_MS, MAX_AGY_INTERVAL_MS, DEFAULT_AGY_MIN_INTERVAL_MS),
   endpoint: typeof o.endpoint === "string" ? o.endpoint.trim() : "",
   endpointModel: typeof o.endpoint_model === "string" ? o.endpoint_model.trim() : "",
   endpointKey: typeof o.endpoint_key === "string" && o.endpoint_key.trim() !== "" ? o.endpoint_key.trim() : (env.PROMPT_GRAMMAR_ENDPOINT_KEY ?? "").trim()
@@ -214,7 +223,7 @@ var loadConfigAndLists = (paths, env = process.env) => {
     }
   }
   const mergedRaw = { ...g.raw, ...projectRaw };
-  for (const key of ["endpoint", "endpoint_model", "endpoint_key"]) {
+  for (const key of ["endpoint", "endpoint_model", "endpoint_key", "allow_agy_cli", "agy_min_interval_ms"]) {
     if (g.raw[key] !== undefined) {
       mergedRaw[key] = g.raw[key];
     } else {
@@ -522,6 +531,12 @@ var statusLinePlainFixes = (fixes, natural, showWhy) => {
 var ansiClean = (n) => `\x1B[32m${CHECK} No mistakes\x1B[0m${n >= STREAK_FROM ? `\x1B[2m · ${n} in a row\x1B[0m` : ""}`;
 var ansiError = (errorLine) => `\x1B[2m${sanitizeTerminalText(errorLine)}\x1B[0m`;
 
+// src/providers.ts
+import { spawn } from "node:child_process";
+import { mkdirSync as mkdirSync3 } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as join3 } from "node:path";
+
 // src/endpoint.ts
 var chatUrl = (endpoint) => {
   const base = endpoint.trim().replace(/\/+$/, "");
@@ -620,28 +635,248 @@ async function endpointComplete(endpoint, model, key, r, fetcher = fetch) {
   return { isAnswered: false, reason: "endpoint: refused every form of the request" };
 }
 
-// src/providers.ts
-var ENDPOINT_REQUIRED_MESSAGE = "no endpoint configured; set an OpenAI-compatible endpoint with /grammar config endpoint <url> (e.g. http://localhost:11434 for Ollama or https://generativelanguage.googleapis.com/v1beta/openai for Google AI Studio)";
-var completeCheck = async (s, system, prompt, timeoutMs, completer) => {
-  if (s.endpoint === "") {
-    return { isAnswered: false, gated: true, reason: ENDPOINT_REQUIRED_MESSAGE };
+// src/throttle.ts
+import { closeSync, existsSync as existsSync2, mkdirSync as mkdirSync2, openSync, readFileSync as readFileSync2, renameSync as renameSync2, unlinkSync, writeFileSync as writeFileSync2, writeSync } from "node:fs";
+import { join as join2 } from "node:path";
+var DEFAULT_LOCK_TTL_MS = 35000;
+var POLL_INTERVAL_MS = 150;
+var defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+var lockFile = (dataDir) => join2(dataDir, "agy-cli.lock");
+var throttleFile = (dataDir) => join2(dataDir, "agy-throttle.json");
+var writeLock = (lockPath, now, lockTtlMs) => {
+  const fd = openSync(lockPath, "wx");
+  try {
+    const payload = JSON.stringify({ pid: process.pid, startedAt: now, expiresAt: now + lockTtlMs });
+    writeSync(fd, payload, null, "utf8");
+  } finally {
+    closeSync(fd);
   }
-  const req = {
-    model: s.endpointModel,
-    system,
-    prompt,
-    maxTokens: 2048,
-    timeoutMs: timeoutMs ?? Math.max(s.timeoutMs, 30000)
+  return true;
+};
+var isLockStale = (lockPath, now) => {
+  let raw;
+  try {
+    raw = readFileSync2(lockPath, "utf8");
+  } catch (err) {
+    return err?.code === "ENOENT" ? "missing" : "active";
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== "object" || typeof parsed.expiresAt !== "number" || !Number.isFinite(parsed.expiresAt)) {
+      return "stale";
+    }
+    return parsed.expiresAt <= now ? "stale" : "active";
+  } catch {
+    return "stale";
+  }
+};
+var tryAcquireLock = (lockPath, now, lockTtlMs) => {
+  for (let attempt = 0;attempt < 2; attempt++) {
+    try {
+      return writeLock(lockPath, now, lockTtlMs);
+    } catch (err) {
+      if (err?.code !== "EEXIST") {
+        throw err;
+      }
+      const status = isLockStale(lockPath, now);
+      if (status === "missing") {
+        continue;
+      }
+      if (status === "stale") {
+        try {
+          unlinkSync(lockPath);
+        } catch {}
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
+};
+var readLastStartedAt = (path) => {
+  if (!existsSync2(path)) {
+    return;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync2(path, "utf8"));
+    return typeof parsed?.lastStartedAt === "number" && Number.isFinite(parsed.lastStartedAt) ? parsed.lastStartedAt : undefined;
+  } catch {
+    return;
+  }
+};
+var writeLastStartedAt = (path, lastStartedAt) => {
+  const tmp = `${path}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  writeFileSync2(tmp, JSON.stringify({ lastStartedAt }), "utf8");
+  renameSync2(tmp, path);
+};
+var acquireAgySlot = async (opts) => {
+  const clock = opts.clock ?? Date.now;
+  const sleep = opts.sleep ?? defaultSleep;
+  const lockTtlMs = opts.lockTtlMs ?? DEFAULT_LOCK_TTL_MS;
+  const maxWaitMs = opts.maxWaitMs ?? opts.minIntervalMs + 15000;
+  const lockPath = lockFile(opts.dataDir);
+  const statePath = throttleFile(opts.dataDir);
+  mkdirSync2(opts.dataDir, { recursive: true });
+  const deadline = clock() + Math.max(0, maxWaitMs);
+  while (!tryAcquireLock(lockPath, clock(), lockTtlMs)) {
+    if (opts.mode === "skip") {
+      return { acquired: false, reason: "agy -p already running (concurrent call skipped)" };
+    }
+    const remaining = deadline - clock();
+    if (remaining <= 0) {
+      return { acquired: false, reason: "agy -p busy (timed out waiting for active call)" };
+    }
+    await sleep(Math.min(POLL_INTERVAL_MS, remaining));
+  }
+  let released = false;
+  const release = () => {
+    if (released) {
+      return;
+    }
+    released = true;
+    try {
+      unlinkSync(lockPath);
+    } catch {}
   };
-  if (completer !== undefined) {
+  try {
+    const now = clock();
+    const lastStartedAt = readLastStartedAt(statePath);
+    const waitMs = lastStartedAt === undefined ? 0 : Math.max(0, lastStartedAt + opts.minIntervalMs - now);
+    if (waitMs > 0) {
+      if (opts.mode === "skip") {
+        release();
+        return {
+          acquired: false,
+          reason: `agy -p throttled (cooldown ${Math.ceil(waitMs / 1000)} s)`,
+          retryAfterMs: waitMs
+        };
+      }
+      if (now + waitMs > deadline) {
+        release();
+        return {
+          acquired: false,
+          reason: "agy -p throttled (cooldown exceeds timeout)",
+          retryAfterMs: waitMs
+        };
+      }
+      await sleep(waitMs);
+    }
+    writeLastStartedAt(statePath, clock());
+    return { acquired: true, release };
+  } catch (err) {
+    release();
+    throw err;
+  }
+};
+
+// src/providers.ts
+var INTERNAL_ENV = "PROMPT_GRAMMAR_INTERNAL";
+var AGY_GATE_MESSAGE = "agy -p is disabled by default (Antigravity consumer ToS); configure an OpenAI-compatible endpoint (/grammar config endpoint <url>) or opt in for Pay-As-You-Go/Enterprise (/grammar config allow_agy_cli true)";
+var EMPTY_CWD = join3(tmpdir(), "prompt-grammar-empty");
+var formatAgyPrompt = (systemPrompt, userPrompt) => `Follow the instructions below strictly. Do not call any tools, do not read files, and do not add commentary.
+
+<INSTRUCTIONS>
+${systemPrompt}
+</INSTRUCTIONS>
+
+<INPUT>
+${userPrompt}
+</INPUT>`;
+var agyComplete = ({ model, system, prompt, timeoutMs }) => new Promise((resolve) => {
+  try {
+    mkdirSync3(EMPTY_CWD, { recursive: true });
+  } catch {}
+  const env = { ...process.env, [INTERNAL_ENV]: "1" };
+  const args = ["--model", model, "--disable-slash-commands", "--output-format", "json", "-p", formatAgyPrompt(system, prompt)];
+  const child = spawn("agy", args, { cwd: EMPTY_CWD, env, stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    child.kill("SIGTERM");
+    setTimeout(() => child.kill("SIGKILL"), 1000).unref();
+  }, timeoutMs);
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => stdout += chunk);
+  child.stderr.on("data", (chunk) => stderr += chunk);
+  child.on("error", (err) => {
+    clearTimeout(timer);
+    resolve({ isAnswered: false, reason: `agy -p: ${err.message}` });
+  });
+  child.on("close", (code) => {
+    clearTimeout(timer);
+    if (timedOut) {
+      resolve({ isAnswered: false, reason: `${model}: no answer in ${Math.round(timeoutMs / 1000)} s` });
+      return;
+    }
+    const line = stdout.trim().split(`
+`).reverse().find((l) => l.trim().startsWith("{"));
+    if (line === undefined) {
+      const msg = stderr.trim().slice(0, 160) || `exit ${code ?? "unknown"}`;
+      resolve({ isAnswered: false, reason: `${model}: ${msg}` });
+      return;
+    }
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed.status !== "SUCCESS" || typeof parsed.response !== "string" || parsed.response.trim() === "") {
+        resolve({ isAnswered: false, reason: `${model}: ${parsed.error || parsed.status || `exit ${code}`}` });
+        return;
+      }
+      resolve({ isAnswered: true, text: parsed.response.trim() });
+    } catch (err) {
+      resolve({ isAnswered: false, reason: `${model}: bad JSON output (${err instanceof Error ? err.message : String(err)})` });
+    }
+  });
+});
+var runAgyCall = async (s, req, completer, opts = {}) => {
+  if (!s.allowAgyCli) {
+    return { isAnswered: false, gated: true, reason: AGY_GATE_MESSAGE };
+  }
+  if (!opts.dataDir) {
     return completer(req);
   }
-  return endpointComplete(s.endpoint, s.endpointModel, s.endpointKey, req);
+  const slot = await acquireAgySlot({
+    dataDir: opts.dataDir,
+    minIntervalMs: s.agyMinIntervalMs,
+    mode: opts.throttleMode ?? "skip",
+    lockTtlMs: Math.max(req.timeoutMs + 5000, 35000),
+    maxWaitMs: req.timeoutMs,
+    clock: opts.clock,
+    sleep: opts.sleep
+  });
+  if (!slot.acquired) {
+    return { isAnswered: false, throttled: true, reason: slot.reason };
+  }
+  try {
+    return await completer(req);
+  } finally {
+    slot.release();
+  }
+};
+var completeCheck = async (s, system, prompt, timeoutMs, completer = agyComplete, opts) => {
+  const maxTokens = 2048;
+  if (s.endpoint !== "") {
+    return endpointComplete(s.endpoint, s.endpointModel, s.endpointKey, {
+      system,
+      prompt,
+      maxTokens,
+      timeoutMs: timeoutMs ?? Math.max(s.timeoutMs, 30000)
+    });
+  }
+  return runAgyCall(s, {
+    model: s.model,
+    system,
+    prompt,
+    maxTokens,
+    timeoutMs: timeoutMs ?? s.timeoutMs
+  }, completer, { throttleMode: "skip", ...opts });
 };
 
 // src/state.ts
-import { existsSync as existsSync2, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync2, renameSync as renameSync2, statSync, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname2, join as join2 } from "node:path";
+import { existsSync as existsSync3, mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync3, renameSync as renameSync3, statSync, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { dirname as dirname2, join as join4 } from "node:path";
 var MAX_FAILS = 3;
 var MAX_RECENT_FIXES = 20;
 var STALE_SESSION_MS = 7 * 86400000;
@@ -653,23 +888,23 @@ var emptySession = (now = Date.now()) => ({
   updatedAt: now
 });
 var atomicWrite = (path, content) => {
-  mkdirSync2(dirname2(path), { recursive: true });
+  mkdirSync4(dirname2(path), { recursive: true });
   const tmp = `${path}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
-  writeFileSync2(tmp, content, "utf8");
-  renameSync2(tmp, path);
+  writeFileSync3(tmp, content, "utf8");
+  renameSync3(tmp, path);
 };
 var safeId = (id) => id.replace(/[^a-zA-Z0-9._-]/g, "_") || "default";
-var sessionPath = (dataDir, conversationId) => join2(dataDir, "sessions", `${safeId(conversationId)}.json`);
-var pendingPath = (dataDir, conversationId) => join2(dataDir, "pending", `${safeId(conversationId)}.json`);
-var statusLinePath = (dataDir, conversationId) => join2(dataDir, "statusline", `${safeId(conversationId)}.json`);
-var inflightPath = (dataDir, conversationId) => join2(dataDir, "inflight", `${safeId(conversationId)}.json`);
+var sessionPath = (dataDir, conversationId) => join4(dataDir, "sessions", `${safeId(conversationId)}.json`);
+var pendingPath = (dataDir, conversationId) => join4(dataDir, "pending", `${safeId(conversationId)}.json`);
+var statusLinePath = (dataDir, conversationId) => join4(dataDir, "statusline", `${safeId(conversationId)}.json`);
+var inflightPath = (dataDir, conversationId) => join4(dataDir, "inflight", `${safeId(conversationId)}.json`);
 var loadSession = (dataDir, conversationId, now = Date.now()) => {
   const path = sessionPath(dataDir, conversationId);
-  if (!existsSync2(path)) {
+  if (!existsSync3(path)) {
     return emptySession(now);
   }
   try {
-    const raw = JSON.parse(readFileSync2(path, "utf8"));
+    const raw = JSON.parse(readFileSync3(path, "utf8"));
     return {
       fails: typeof raw.fails === "number" && Number.isFinite(raw.fails) ? raw.fails : 0,
       ...typeof raw.lastError === "string" && raw.lastError !== "" ? { lastError: raw.lastError } : {},
@@ -685,7 +920,7 @@ var loadSession = (dataDir, conversationId, now = Date.now()) => {
 var saveSession = (dataDir, conversationId, state, now = Date.now()) => {
   atomicWrite(sessionPath(dataDir, conversationId), JSON.stringify({ ...state, updatedAt: now }, null, 2));
 };
-var readHistoryFile = (path) => existsSync2(path) ? parseHistory(readFileSync2(path, "utf8")) : EMPTY_HISTORY;
+var readHistoryFile = (path) => existsSync3(path) ? parseHistory(readFileSync3(path, "utf8")) : EMPTY_HISTORY;
 var recordToHistoryFile = (path, fixes, now, lang = ENGLISH) => {
   try {
     const current = readHistoryFile(path);
@@ -697,11 +932,11 @@ var recordToHistoryFile = (path, fixes, now, lang = ENGLISH) => {
 };
 var MAX_PENDING = 10;
 var readPendingList = (path) => {
-  if (!existsSync2(path)) {
+  if (!existsSync3(path)) {
     return [];
   }
   try {
-    const parsed = JSON.parse(readFileSync2(path, "utf8"));
+    const parsed = JSON.parse(readFileSync3(path, "utf8"));
     return Array.isArray(parsed) ? parsed : [parsed];
   } catch {
     return [];
@@ -721,11 +956,11 @@ var saveStatusLine = (dataDir, conversationId, entry) => {
 };
 var readStatusLine = (dataDir, conversationId) => {
   const path = statusLinePath(dataDir, conversationId);
-  if (!existsSync2(path)) {
+  if (!existsSync3(path)) {
     return;
   }
   try {
-    const raw = JSON.parse(readFileSync2(path, "utf8"));
+    const raw = JSON.parse(readFileSync3(path, "utf8"));
     if (raw === null || typeof raw !== "object" || typeof raw.ansi !== "string" || typeof raw.plain !== "string") {
       return;
     }
@@ -747,20 +982,20 @@ var clearStatusLine = (dataDir, conversationId, minUpdatedAt) => {
     }
   }
   const path = statusLinePath(dataDir, conversationId);
-  if (!existsSync2(path)) {
+  if (!existsSync3(path)) {
     return;
   }
   try {
-    unlinkSync(path);
+    unlinkSync2(path);
   } catch {}
 };
 var readInflight = (dataDir, conversationId) => {
   const path = inflightPath(dataDir, conversationId);
-  if (!existsSync2(path)) {
+  if (!existsSync3(path)) {
     return;
   }
   try {
-    const raw = JSON.parse(readFileSync2(path, "utf8"));
+    const raw = JSON.parse(readFileSync3(path, "utf8"));
     if (raw === null || typeof raw !== "object" || typeof raw.id !== "string" || raw.id === "" || typeof raw.startedAt !== "number" || !Number.isFinite(raw.startedAt)) {
       return;
     }
@@ -782,11 +1017,11 @@ var clearInflight = (dataDir, conversationId, expectedId) => {
     }
   }
   const path = inflightPath(dataDir, conversationId);
-  if (!existsSync2(path)) {
+  if (!existsSync3(path)) {
     return;
   }
   try {
-    unlinkSync(path);
+    unlinkSync2(path);
   } catch {}
 };
 
@@ -814,6 +1049,7 @@ var runPromptCheck = async ({
   lists,
   paths,
   now = Date.now(),
+  clock,
   completer
 }) => {
   const session = loadSession(paths.dataDir, conversationId, now);
@@ -854,9 +1090,13 @@ var runPromptCheck = async ({
     });
     return { skipped: false, check, markdown: `*${errLine}*`, plain: errLine };
   };
-  const r = await completeCheck(settings, sysPrompt, cut(text, settings.maxChars), settings.timeoutMs, completer);
+  const r = await completeCheck(settings, sysPrompt, cut(text, settings.maxChars), settings.timeoutMs, completer, {
+    dataDir: paths.dataDir,
+    throttleMode: "skip",
+    clock: clock ?? (() => now)
+  });
   if (!r.isAnswered) {
-    if (r.gated) {
+    if (r.gated || r.throttled) {
       return { skipped: true };
     }
     return failOutcome(r.reason);
@@ -948,7 +1188,8 @@ var main = async () => {
       settings,
       lists,
       paths,
-      now: job.now ?? Date.now()
+      now: job.now ?? Date.now(),
+      clock: Date.now
     });
     if (outcome.skipped || effectiveDisplay === "statusline") {
       return;
