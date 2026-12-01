@@ -56,6 +56,14 @@ var keptLanguage = (setting, said) => {
 var LETTERS = /\p{L}{2}/u;
 var lettersFor = (setting) => setting === ENGLISH ? /[A-Za-z]{2}/ : LETTERS;
 var pick = (value, allowed, fallback) => allowed.includes(value) ? value : fallback;
+var parseBoolEnv = (raw) => {
+  const v = (raw ?? "").trim().toLowerCase();
+  if (v === "1" || v === "true" || v === "on" || v === "yes")
+    return true;
+  if (v === "0" || v === "false" || v === "off" || v === "no")
+    return false;
+  return;
+};
 var clamp = (value, min, max, fallback) => typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
 var settingsFrom = (o = {}, env = process.env) => ({
   enabled: o.enabled !== false,
@@ -72,7 +80,7 @@ var settingsFrom = (o = {}, env = process.env) => ({
   askMemory: o.ask_memory !== false,
   display: normalizeDisplay(o.display) ?? "reply",
   timeoutMs: clamp(o.timeout_ms, 2000, 120000, 120000),
-  allowAgyCli: typeof o.allow_agy_cli === "boolean" ? o.allow_agy_cli : /^(1|true|on|yes)$/i.test((env.PROMPT_GRAMMAR_ALLOW_AGY_CLI ?? "").trim()),
+  allowAgyCli: typeof o.allow_agy_cli === "boolean" ? o.allow_agy_cli : parseBoolEnv(env.PROMPT_GRAMMAR_ALLOW_AGY_CLI) ?? true,
   agyMinIntervalMs: clamp(o.agy_min_interval_ms, MIN_AGY_INTERVAL_MS, MAX_AGY_INTERVAL_MS, DEFAULT_AGY_MIN_INTERVAL_MS),
   endpoint: typeof o.endpoint === "string" ? o.endpoint.trim() : "",
   endpointModel: typeof o.endpoint_model === "string" ? o.endpoint_model.trim() : "",
@@ -771,7 +779,7 @@ var acquireAgySlot = async (opts) => {
 
 // src/providers.ts
 var INTERNAL_ENV = "PROMPT_GRAMMAR_INTERNAL";
-var AGY_GATE_MESSAGE = "agy -p is disabled by default (Antigravity consumer ToS); configure an OpenAI-compatible endpoint (/grammar config endpoint <url>) or opt in for Pay-As-You-Go/Enterprise (/grammar config allow_agy_cli true)";
+var AGY_GATE_MESSAGE = "agy -p is disabled (allow_agy_cli is false); enable it with /grammar config allow_agy_cli true or configure an OpenAI-compatible endpoint (/grammar config endpoint <url>)";
 var EMPTY_CWD = join3(tmpdir(), "prompt-grammar-empty");
 var formatAgyPrompt = (systemPrompt, userPrompt) => `Follow the instructions below strictly. Do not call any tools, do not read files, and do not add commentary.
 

@@ -4,7 +4,7 @@
 //   bun scripts/import-history.ts                 # last 7 days (default; requires endpoint or --allow-agy-cli)
 //   bun scripts/import-history.ts --days 30       # up to 90 days
 //   bun scripts/import-history.ts --dry-run       # count prompts, no model calls
-//   bun scripts/import-history.ts --allow-agy-cli # opt in to serial throttled agy -p backfill (Pay-As-You-Go/Enterprise)
+//   bun scripts/import-history.ts --allow-agy-cli # opt in to serial throttled agy -p backfill
 //   bun scripts/import-history.ts --delay-ms 5000 # minimum delay (ms) between batches
 //   bun scripts/import-history.ts --brain-dir ~/.gemini/antigravity-cli/brain
 import { createReadStream, existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
@@ -166,7 +166,7 @@ const main = async () => {
   )
   if (dryRun || prompts.length === 0) {
     if (dryRun && policy.usesAgyCli && !allowAgyCliFlag) {
-      console.log('Note: running without --dry-run requires an OpenAI-compatible endpoint (/grammar config endpoint <url>) or --allow-agy-cli (Pay-As-You-Go/Enterprise).')
+      console.log('Note: running without --dry-run requires an OpenAI-compatible endpoint (/grammar config endpoint <url>) or --allow-agy-cli.')
     }
     return
   }

@@ -238,7 +238,7 @@ export const runCommand = async ({
         return `${capital(languageName(s))} check off.`
       }
       if (!isProviderReady(s)) {
-        return `${capital(languageName(s))} check on, waiting for provider (agy -p is disabled by default for Antigravity consumer ToS; run /grammar config endpoint <url> or /grammar config allow_agy_cli true).`
+        return `${capital(languageName(s))} check on, waiting for provider (run /grammar config allow_agy_cli true or /grammar config endpoint <url>).`
       }
       return `${capital(languageName(s))} check on: ${checkerOf(s)} checks each prompt you send${s.language === AUTO ? ', in its own language' : ''}.`
     }
@@ -534,7 +534,7 @@ export const runCommand = async ({
       if (key === 'display' && parsed.value === 'statusline' && !isStatusLineActive(env)) {
         hint = '\nRun /grammar statusline install to configure Antigravity CLI statusLine.'
       } else if (key === 'allow_agy_cli' && parsed.value === true) {
-        hint = `\nNote: agy -p calls are serialized and throttled (min ${s.agyMinIntervalMs} ms). Wrapping agy -p is unsupported on Antigravity consumer plans; prefer a local/API endpoint.`
+        hint = `\nNote: agy -p calls are serialized and throttled (min ${s.agyMinIntervalMs} ms) and use your Antigravity quota.`
       }
       return `Updated ${key} = ${shown} in ${paths.globalConfig}.${hint}`
     }

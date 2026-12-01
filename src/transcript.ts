@@ -28,7 +28,7 @@ export const resolveImportPolicy = (
     return {
       ok: false,
       error:
-        'Refusing bulk agy -p import without --allow-agy-cli (bulk headless agy -p calls are unsupported on Antigravity consumer plans). Configure an OpenAI-compatible endpoint (/grammar config endpoint <url>) or pass --allow-agy-cli for Pay-As-You-Go/Enterprise accounts.',
+        'Refusing bulk agy -p import without --allow-agy-cli. Configure an OpenAI-compatible endpoint (/grammar config endpoint <url>) or pass --allow-agy-cli to run serial throttled agy -p batches.',
     }
   }
   const baseDelay = Math.max(settings.agyMinIntervalMs, DEFAULT_AGY_IMPORT_DELAY_MS)
@@ -38,7 +38,7 @@ export const resolveImportPolicy = (
     usesAgyCli: true,
     parallel: 1,
     delayMs,
-    warning: `Warning: running serial throttled agy -p backfill (1 worker, ${delayMs} ms interval). Unsupported on consumer plans; verify transcripts do not mix Enterprise and personal accounts.`,
+    warning: `Warning: running serial throttled agy -p backfill (1 worker, ${delayMs} ms interval). This consumes Antigravity quota; verify transcripts do not mix separate accounts.`,
   }
 }
 

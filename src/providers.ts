@@ -22,7 +22,7 @@ export type Completer = (req: CompletionRequest) => Promise<EndpointAnswer>
 export const INTERNAL_ENV = 'PROMPT_GRAMMAR_INTERNAL'
 
 export const AGY_GATE_MESSAGE =
-  'agy -p is disabled by default (Antigravity consumer ToS); configure an OpenAI-compatible endpoint (/grammar config endpoint <url>) or opt in for Pay-As-You-Go/Enterprise (/grammar config allow_agy_cli true)'
+  'agy -p is disabled (allow_agy_cli is false); enable it with /grammar config allow_agy_cli true or configure an OpenAI-compatible endpoint (/grammar config endpoint <url>)'
 
 export type ProviderCallOptions = {
   dataDir?: string

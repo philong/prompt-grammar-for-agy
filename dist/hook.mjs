@@ -64,6 +64,14 @@ var keptLanguage = (setting, said) => {
 var LETTERS = /\p{L}{2}/u;
 var lettersFor = (setting) => setting === ENGLISH ? /[A-Za-z]{2}/ : LETTERS;
 var pick = (value, allowed, fallback) => allowed.includes(value) ? value : fallback;
+var parseBoolEnv = (raw) => {
+  const v = (raw ?? "").trim().toLowerCase();
+  if (v === "1" || v === "true" || v === "on" || v === "yes")
+    return true;
+  if (v === "0" || v === "false" || v === "off" || v === "no")
+    return false;
+  return;
+};
 var clamp = (value, min, max, fallback) => typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
 var settingsFrom = (o = {}, env = process.env) => ({
   enabled: o.enabled !== false,
@@ -80,7 +88,7 @@ var settingsFrom = (o = {}, env = process.env) => ({
   askMemory: o.ask_memory !== false,
   display: normalizeDisplay(o.display) ?? "reply",
   timeoutMs: clamp(o.timeout_ms, 2000, 120000, 120000),
-  allowAgyCli: typeof o.allow_agy_cli === "boolean" ? o.allow_agy_cli : /^(1|true|on|yes)$/i.test((env.PROMPT_GRAMMAR_ALLOW_AGY_CLI ?? "").trim()),
+  allowAgyCli: typeof o.allow_agy_cli === "boolean" ? o.allow_agy_cli : parseBoolEnv(env.PROMPT_GRAMMAR_ALLOW_AGY_CLI) ?? true,
   agyMinIntervalMs: clamp(o.agy_min_interval_ms, MIN_AGY_INTERVAL_MS, MAX_AGY_INTERVAL_MS, DEFAULT_AGY_MIN_INTERVAL_MS),
   endpoint: typeof o.endpoint === "string" ? o.endpoint.trim() : "",
   endpointModel: typeof o.endpoint_model === "string" ? o.endpoint_model.trim() : "",
@@ -1149,7 +1157,7 @@ var acquireAgySlot = async (opts) => {
 
 // src/providers.ts
 var INTERNAL_ENV = "PROMPT_GRAMMAR_INTERNAL";
-var AGY_GATE_MESSAGE = "agy -p is disabled by default (Antigravity consumer ToS); configure an OpenAI-compatible endpoint (/grammar config endpoint <url>) or opt in for Pay-As-You-Go/Enterprise (/grammar config allow_agy_cli true)";
+var AGY_GATE_MESSAGE = "agy -p is disabled (allow_agy_cli is false); enable it with /grammar config allow_agy_cli true or configure an OpenAI-compatible endpoint (/grammar config endpoint <url>)";
 var isProviderReady = (s) => s.endpoint !== "" || s.allowAgyCli;
 var EMPTY_CWD = join3(tmpdir(), "prompt-grammar-empty");
 var formatAgyPrompt = (systemPrompt, userPrompt) => `Follow the instructions below strictly. Do not call any tools, do not read files, and do not add commentary.
@@ -1861,7 +1869,7 @@ ${usage(s)}`;
         return `${capital(languageName(s))} check off.`;
       }
       if (!isProviderReady(s)) {
-        return `${capital(languageName(s))} check on, waiting for provider (agy -p is disabled by default for Antigravity consumer ToS; run /grammar config endpoint <url> or /grammar config allow_agy_cli true).`;
+        return `${capital(languageName(s))} check on, waiting for provider (run /grammar config allow_agy_cli true or /grammar config endpoint <url>).`;
       }
       return `${capital(languageName(s))} check on: ${checkerOf(s)} checks each prompt you send${s.language === AUTO ? ", in its own language" : ""}.`;
     }
@@ -2126,7 +2134,7 @@ ${askList()}`;
 Run /grammar statusline install to configure Antigravity CLI statusLine.`;
       } else if (key === "allow_agy_cli" && parsed.value === true) {
         hint = `
-Note: agy -p calls are serialized and throttled (min ${s.agyMinIntervalMs} ms). Wrapping agy -p is unsupported on Antigravity consumer plans; prefer a local/API endpoint.`;
+Note: agy -p calls are serialized and throttled (min ${s.agyMinIntervalMs} ms) and use your Antigravity quota.`;
       }
       return `Updated ${key} = ${shown} in ${paths.globalConfig}.${hint}`;
     }

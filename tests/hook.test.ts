@@ -25,7 +25,6 @@ beforeEach(() => {
     PLUGIN_DATA: join(tmpDir, 'data'),
     PLUGIN_ROOT: join(tmpDir, 'plugin'),
     AGY_CLI_SETTINGS: join(tmpDir, 'agy-settings.json'),
-    PROMPT_GRAMMAR_ALLOW_AGY_CLI: '1',
   }
 })
 
@@ -718,8 +717,8 @@ describe('statusline display mode', () => {
 })
 
 describe('agy -p gating and throttling', () => {
-  test('gates agy -p by default in hooks, async worker spawning, and coaching commands', async () => {
-    const gatedEnv: Record<string, string | undefined> = { ...env, PROMPT_GRAMMAR_ALLOW_AGY_CLI: undefined }
+  test('gates agy -p when disabled via allow_agy_cli=false in hooks, async worker spawning, and coaching commands', async () => {
+    const gatedEnv: Record<string, string | undefined> = { ...env, PROMPT_GRAMMAR_ALLOW_AGY_CLI: '0' }
     const paths = resolvePaths(undefined, gatedEnv)
     const m = mockCompleter('{"english":true,"fixes":[{"from":"appea","to":"appear","why":"typo","kind":"spelling"}],"natural":null}')
 
@@ -755,40 +754,38 @@ describe('agy -p gating and throttling', () => {
     expect(askOut).toContain(AGY_GATE_MESSAGE)
     expect(m.prompts.length).toBe(0)
 
-    // Seed 20 fixes via opt-in in reply mode then drop env opt-in to verify /grammar review refusal.
+    // Seed 20 fixes with default env in reply mode then verify /grammar review refusal when gated.
     await runCommand({ args: 'config display reply', conversationId: 'gate1', paths, now: NOW, env: gatedEnv })
     for (let i = 0; i < 20; i++) {
       await handleHook(
         { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'gate1', lastUserInput: `it will appea here ${i}` },
-        { env: { ...gatedEnv, PROMPT_GRAMMAR_ALLOW_AGY_CLI: '1' }, completer: m.fn, now: NOW - (20 - i) * 60_000 },
+        { env, completer: m.fn, now: NOW - (20 - i) * 60_000 },
       )
     }
     const revOut = await runCommand({ args: 'review', conversationId: 'gate1', paths, now: NOW, env: gatedEnv, completer: m.fn })
     expect(revOut).toContain(AGY_GATE_MESSAGE)
 
-    // 5) /grammar config allow_agy_cli true persists opt-in and shows ToS/throttle note.
+    // 5) /grammar config allow_agy_cli true persists override and shows throttle note.
     const optIn = await runCommand({ args: 'config allow_agy_cli true', conversationId: 'gate1', paths, now: NOW, env: gatedEnv })
     expect(optIn).toContain('Updated allow_agy_cli = true')
     expect(optIn).toContain('serialized and throttled')
   })
 
-  test('throttles rapid live PreInvocation calls without incrementing session.fails and lets coaching wait through cooldown', async () => {
-    const gatedEnv: Record<string, string | undefined> = { ...env, PROMPT_GRAMMAR_ALLOW_AGY_CLI: undefined }
-    const paths = resolvePaths(undefined, gatedEnv)
-    await runCommand({ args: 'config allow_agy_cli true', conversationId: 'thr1', paths, now: NOW, env: gatedEnv })
-    await runCommand({ args: 'config agy_min_interval_ms 5000', conversationId: 'thr1', paths, now: NOW, env: gatedEnv })
+  test('runs agy -p by default, throttles rapid live PreInvocation calls without incrementing session.fails, and lets coaching wait through cooldown', async () => {
+    const paths = resolvePaths(undefined, env)
+    await runCommand({ args: 'config agy_min_interval_ms 5000', conversationId: 'thr1', paths, now: NOW, env })
 
     const m = mockCompleter('{"english":true,"fixes":[{"from":"appea","to":"appear","why":"typo","kind":"spelling"}],"natural":null}')
     const first = await handleHook(
       { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'thr1', lastUserInput: 'it should appea here' },
-      { env: gatedEnv, completer: m.fn, now: NOW },
+      { env, completer: m.fn, now: NOW },
     )
     expect((first.injectSteps?.[0] as { systemMessage?: { systemMessage: string } })?.systemMessage?.systemMessage).toContain('~~appea~~ **appear**')
 
     // Rapid follow-up within 5000 ms is skipped silently without incrementing fails.
     const second = await handleHook(
       { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'thr1', lastUserInput: 'it should appea again' },
-      { env: gatedEnv, completer: m.fn, now: NOW + 1500 },
+      { env, completer: m.fn, now: NOW + 1500 },
     )
     expect(second).toEqual({})
     expect(m.prompts.length).toBe(1)
@@ -797,7 +794,7 @@ describe('agy -p gating and throttling', () => {
     // After cooldown elapses, live check runs again.
     const third = await handleHook(
       { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: 'thr1', lastUserInput: 'it should appea later' },
-      { env: gatedEnv, completer: m.fn, now: NOW + 6000 },
+      { env, completer: m.fn, now: NOW + 6000 },
     )
     expect((third.injectSteps?.[0] as { systemMessage?: { systemMessage: string } })?.systemMessage?.systemMessage).toContain('~~appea~~ **appear**')
     expect(m.prompts.length).toBe(2)
@@ -816,14 +813,14 @@ describe('agy -p gating and throttling', () => {
         fakeNow += ms
       },
       completer: coach.fn,
-      env: gatedEnv,
+      env,
     })
     expect(sleeps).toEqual([4000])
     expect(askOut).toContain('Use "appear" instead of "appea".')
   })
 
   test('external endpoint runs un-gated and un-throttled even when allow_agy_cli is false', async () => {
-    const gatedEnv: Record<string, string | undefined> = { ...env, PROMPT_GRAMMAR_ALLOW_AGY_CLI: undefined }
+    const gatedEnv: Record<string, string | undefined> = { ...env, PROMPT_GRAMMAR_ALLOW_AGY_CLI: '0' }
     const paths = resolvePaths(undefined, gatedEnv)
     let hits = 0
     const server = createServer((_req, res) => {

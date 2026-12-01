@@ -44,6 +44,14 @@ var languageSetting = (x) => {
   return unique.length === 0 ? undefined : unique.join(", ");
 };
 var pick = (value, allowed, fallback) => allowed.includes(value) ? value : fallback;
+var parseBoolEnv = (raw) => {
+  const v = (raw ?? "").trim().toLowerCase();
+  if (v === "1" || v === "true" || v === "on" || v === "yes")
+    return true;
+  if (v === "0" || v === "false" || v === "off" || v === "no")
+    return false;
+  return;
+};
 var clamp = (value, min, max, fallback) => typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
 var settingsFrom = (o = {}, env = process.env) => ({
   enabled: o.enabled !== false,
@@ -60,7 +68,7 @@ var settingsFrom = (o = {}, env = process.env) => ({
   askMemory: o.ask_memory !== false,
   display: normalizeDisplay(o.display) ?? "reply",
   timeoutMs: clamp(o.timeout_ms, 2000, 120000, 120000),
-  allowAgyCli: typeof o.allow_agy_cli === "boolean" ? o.allow_agy_cli : /^(1|true|on|yes)$/i.test((env.PROMPT_GRAMMAR_ALLOW_AGY_CLI ?? "").trim()),
+  allowAgyCli: typeof o.allow_agy_cli === "boolean" ? o.allow_agy_cli : parseBoolEnv(env.PROMPT_GRAMMAR_ALLOW_AGY_CLI) ?? true,
   agyMinIntervalMs: clamp(o.agy_min_interval_ms, MIN_AGY_INTERVAL_MS, MAX_AGY_INTERVAL_MS, DEFAULT_AGY_MIN_INTERVAL_MS),
   endpoint: typeof o.endpoint === "string" ? o.endpoint.trim() : "",
   endpointModel: typeof o.endpoint_model === "string" ? o.endpoint_model.trim() : "",

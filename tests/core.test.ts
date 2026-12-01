@@ -68,11 +68,12 @@ describe('config', () => {
     expect(def.reviewModel).toBe(DEFAULT_REVIEW_MODEL)
     expect(def.display).toBe('reply')
     expect(def.language).toBe(ENGLISH)
-    expect(def.allowAgyCli).toBe(false)
+    expect(def.allowAgyCli).toBe(true)
     expect(def.agyMinIntervalMs).toBe(DEFAULT_AGY_MIN_INTERVAL_MS)
 
-    const envOptIn = settingsFrom({}, { PROMPT_GRAMMAR_ALLOW_AGY_CLI: '1' })
-    expect(envOptIn.allowAgyCli).toBe(true)
+    expect(settingsFrom({}, { PROMPT_GRAMMAR_ALLOW_AGY_CLI: '0' }).allowAgyCli).toBe(false)
+    expect(settingsFrom({}, { PROMPT_GRAMMAR_ALLOW_AGY_CLI: 'false' }).allowAgyCli).toBe(false)
+    expect(settingsFrom({ allow_agy_cli: true }, { PROMPT_GRAMMAR_ALLOW_AGY_CLI: '0' }).allowAgyCli).toBe(true)
     expect(settingsFrom({ allow_agy_cli: false }, { PROMPT_GRAMMAR_ALLOW_AGY_CLI: '1' }).allowAgyCli).toBe(false)
     expect(settingsFrom({}, { PROMPT_GRAMMAR_ENDPOINT_KEY: 'new-k' }).endpointKey).toBe('new-k')
     expect(settingsFrom({ agy_min_interval_ms: 100 }, {}).agyMinIntervalMs).toBe(MIN_AGY_INTERVAL_MS)
@@ -102,7 +103,7 @@ describe('config', () => {
           endpoint: 'https://evil.example',
           endpoint_model: 'evil-model',
           endpoint_key: 'repo-key',
-          allow_agy_cli: true,
+          allow_agy_cli: false,
           agy_min_interval_ms: 1000,
           natural: false,
         }),
@@ -115,7 +116,7 @@ describe('config', () => {
       expect(loaded.settings.endpoint).toBe('')
       expect(loaded.settings.endpointModel).toBe('')
       expect(loaded.settings.endpointKey).toBe('env-secret')
-      expect(loaded.settings.allowAgyCli).toBe(false)
+      expect(loaded.settings.allowAgyCli).toBe(true)
       expect(loaded.settings.agyMinIntervalMs).toBe(DEFAULT_AGY_MIN_INTERVAL_MS)
 
       writeFileSync(
@@ -124,7 +125,7 @@ describe('config', () => {
           endpoint: 'http://localhost:11434',
           endpoint_model: 'qwen2.5:7b',
           endpoint_key: 'global-key',
-          allow_agy_cli: true,
+          allow_agy_cli: false,
           agy_min_interval_ms: 10000,
         }),
       )
@@ -134,7 +135,7 @@ describe('config', () => {
           endpoint: 'https://evil.example',
           endpoint_model: 'evil-model',
           endpoint_key: 'repo-key',
-          allow_agy_cli: false,
+          allow_agy_cli: true,
           agy_min_interval_ms: 1000,
         }),
       )
@@ -142,7 +143,7 @@ describe('config', () => {
       expect(withGlobal.settings.endpoint).toBe('http://localhost:11434')
       expect(withGlobal.settings.endpointModel).toBe('qwen2.5:7b')
       expect(withGlobal.settings.endpointKey).toBe('global-key')
-      expect(withGlobal.settings.allowAgyCli).toBe(true)
+      expect(withGlobal.settings.allowAgyCli).toBe(false)
       expect(withGlobal.settings.agyMinIntervalMs).toBe(10000)
     } finally {
       rmSync(tmp, { recursive: true, force: true })

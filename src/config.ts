@@ -47,7 +47,7 @@ export type Settings = {
   display: DisplayMode
   /** Max time (ms) a live prompt check waits before skipping without blocking the prompt. */
   timeoutMs: number
-  /** Opt-in to invoke `agy -p` when `endpoint` is unset (disabled by default for Antigravity consumer ToS compliance). */
+  /** Allow invoking unmodified `agy -p` when `endpoint` is unset (defaults to true; set false or PROMPT_GRAMMAR_ALLOW_AGY_CLI=0 to require an external endpoint). */
   allowAgyCli: boolean
   /** Minimum interval (ms) between `agy -p` calls across processes. */
   agyMinIntervalMs: number
@@ -120,6 +120,13 @@ export const lettersFor = (setting: string) => (setting === ENGLISH ? /[A-Za-z]{
 const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T =>
   allowed.includes(value as T) ? (value as T) : fallback
 
+const parseBoolEnv = (raw: string | undefined): boolean | undefined => {
+  const v = (raw ?? '').trim().toLowerCase()
+  if (v === '1' || v === 'true' || v === 'on' || v === 'yes') return true
+  if (v === '0' || v === 'false' || v === 'off' || v === 'no') return false
+  return undefined
+}
+
 const clamp = (value: unknown, min: number, max: number, fallback: number) =>
   typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback
 
@@ -142,7 +149,7 @@ export const settingsFrom = (o: Record<string, unknown> = {}, env: Record<string
   allowAgyCli:
     typeof o.allow_agy_cli === 'boolean'
       ? o.allow_agy_cli
-      : /^(1|true|on|yes)$/i.test((env.PROMPT_GRAMMAR_ALLOW_AGY_CLI ?? '').trim()),
+      : (parseBoolEnv(env.PROMPT_GRAMMAR_ALLOW_AGY_CLI) ?? true),
   agyMinIntervalMs: clamp(o.agy_min_interval_ms, MIN_AGY_INTERVAL_MS, MAX_AGY_INTERVAL_MS, DEFAULT_AGY_MIN_INTERVAL_MS),
   endpoint: typeof o.endpoint === 'string' ? o.endpoint.trim() : '',
   endpointModel: typeof o.endpoint_model === 'string' ? o.endpoint_model.trim() : '',
