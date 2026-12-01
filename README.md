@@ -23,7 +23,7 @@ Requires Node.js (v20+) on `PATH` for the bundled `dist/hook.mjs` hook runtime (
 
 ## Setup (optional)
 
-When `endpoint` is unset, `prompt-grammar` uses unmodified `agy -p` (`gemini-3.8-flash-low` by default) on your Antigravity account—serialized and throttled (`agy_min_interval_ms: 5000`). To use a custom model server instead (or if you use Antigravity IDE/Desktop without `agy` on `PATH`):
+When `endpoint` is unset, `prompt-grammar` uses unmodified `agy -p` (`gemini-4-hydrogen-low` by default) on your Antigravity account—serialized and throttled (`agy_min_interval_ms: 5000`). To use a custom model server instead (or if you use Antigravity IDE/Desktop without `agy` on `PATH`):
 
 - **Local OpenAI-compatible server** (Ollama, llama.cpp, LM Studio):
   ```text
@@ -69,7 +69,7 @@ Periods accept `7d`, `30d`, or `since 2026-10-01` (UTC days). You can also run a
 
 ```bash
 node dist/cli.mjs stats 7d
-node dist/cli.mjs config model gpt-oss-120b-medium
+node dist/cli.mjs config model gemini-4-hydrogen-medium
 ```
 
 ## Settings
@@ -82,8 +82,8 @@ Stored in `~/.gemini/config/grammar.json` (and optionally overridden per project
 |---|---|---|
 | `enabled` | `true` | Enable or disable prompt checking. |
 | `natural` | `true` | Include native-speaker phrasing rewrites when clearly unidiomatic. |
-| `model` | `gemini-3.8-flash-low` | Any model ID from `agy models` (used when `endpoint` is unset and `allow_agy_cli` is `true`). |
-| `review_model` | `gemini-3.8-flash-high` | Stronger model for `/grammar review` and `/grammar ask` (falls back to `model` if unavailable). |
+| `model` | `gemini-4-hydrogen-low` | Any model ID from `agy models` (used when `endpoint` is unset and `allow_agy_cli` is `true`). |
+| `review_model` | `gemini-4-hydrogen-medium` | Stronger model for `/grammar review` and `/grammar ask` (falls back to `model` if unavailable). |
 | `language` | `English` | Language name (`French`, `German`, ...), comma-separated list (`English, French`), or `auto`. |
 | `dialect` | `any` | For English: `any`, `us`, or `uk`. |
 | `min_words` | `2` | Skip short prompts (`ok`, `yes`, `continue`). |

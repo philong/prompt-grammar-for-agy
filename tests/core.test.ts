@@ -62,7 +62,7 @@ const DAY = 86_400_000
 const NOW = Date.UTC(2026, 9, 30, 12)
 
 describe('config', () => {
-  test('defaults and custom model IDs including gpt-oss-120b-medium', () => {
+  test('defaults and custom model IDs including claude-sonnet-5-5-low', () => {
     const def = settingsFrom({}, {})
     expect(def.model).toBe(DEFAULT_MODEL)
     expect(def.reviewModel).toBe(DEFAULT_REVIEW_MODEL)
@@ -80,8 +80,8 @@ describe('config', () => {
     expect(settingsFrom({ agy_min_interval_ms: 999_999 }, {}).agyMinIntervalMs).toBe(MAX_AGY_INTERVAL_MS)
     expect(settingsFrom({ agy_min_interval_ms: 12_000 }, {}).agyMinIntervalMs).toBe(12_000)
 
-    const custom = settingsFrom({ model: 'gpt-oss-120b-medium', display: 'system', language: 'english, french' }, {})
-    expect(custom.model).toBe('gpt-oss-120b-medium')
+    const custom = settingsFrom({ model: 'claude-sonnet-5-5-low', display: 'system', language: 'english, french' }, {})
+    expect(custom.model).toBe('claude-sonnet-5-5-low')
     expect(custom.display).toBe('system')
     expect(custom.language).toBe('English, French')
 

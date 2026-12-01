@@ -4,7 +4,7 @@
 
 ## What it sends
 
-- Each checkable prompt (first `max_chars` characters, default 6000) is sent to your configured OpenAI-compatible `endpoint`, or—when `endpoint` is unset and `allow_agy_cli` is `true` (the default)—to unmodified `agy -p` on your Antigravity account (`gemini-3.8-flash-low` by default).
+- Each checkable prompt (first `max_chars` characters, default 6000) is sent to your configured OpenAI-compatible `endpoint`, or—when `endpoint` is unset and `allow_agy_cli` is `true` (the default)—to unmodified `agy -p` on your Antigravity account (`gemini-4-hydrogen-low` by default).
 - When `endpoint` is unset and `allow_agy_cli` is `false` (or `PROMPT_GRAMMAR_ALLOW_AGY_CLI=0`), no prompts are sent to any model.
 - Slash commands, prompts shorter than `min_words`, and prompts matching your `skip` list are never sent.
 - `/grammar review` sends grouped mistake pairs (not raw prompts) to `review_model` (or `endpoint`).

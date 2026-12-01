@@ -31,7 +31,7 @@ export type ProviderCallOptions = {
   sleep?: (ms: number) => Promise<void>
 }
 
-/** True when either an external endpoint is configured or `agy -p` opt-in is enabled. */
+/** True when either an external endpoint is configured or `agy -p` fallback is enabled. */
 export const isProviderReady = (s: Settings): boolean => s.endpoint !== '' || s.allowAgyCli
 
 const EMPTY_CWD = join(tmpdir(), 'prompt-grammar-empty')

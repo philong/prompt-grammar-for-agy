@@ -15,8 +15,8 @@ var normalizeDisplay = (value) => {
   }
   return DISPLAY_MODES.includes(norm) ? norm : undefined;
 };
-var DEFAULT_MODEL = "gemini-3.8-flash-low";
-var DEFAULT_REVIEW_MODEL = "gemini-3.8-flash-high";
+var DEFAULT_MODEL = "gemini-4-hydrogen-low";
+var DEFAULT_REVIEW_MODEL = "gemini-4-hydrogen-medium";
 var DEFAULT_AGY_MIN_INTERVAL_MS = 5000;
 var MIN_AGY_INTERVAL_MS = 1000;
 var MAX_AGY_INTERVAL_MS = 300000;

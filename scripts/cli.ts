@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Standalone CLI for running /grammar commands directly in a terminal with zero model tokens.
-// Usage: node dist/cli.mjs stats 7d | on | off | ignore add kubectl | config model gpt-oss-120b-medium
+// Usage: node dist/cli.mjs stats 7d | on | off | ignore add kubectl | config model gemini-4-hydrogen-medium
 import { runCommand } from '../src/commands'
 import { resolvePaths } from '../src/config'
 

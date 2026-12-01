@@ -183,11 +183,11 @@ describe('/grammar commands', () => {
   test('config, ignore, stats, review, ask memory, and history commands work end-to-end', async () => {
     const paths = resolvePaths(undefined, env)
 
-    const cfg = await runCommand({ args: 'config model gpt-oss-120b-medium', conversationId: 'cmd1', paths, now: NOW, env })
-    expect(cfg).toContain('Updated model = gpt-oss-120b-medium')
+    const cfg = await runCommand({ args: 'config model claude-sonnet-5-5-low', conversationId: 'cmd1', paths, now: NOW, env })
+    expect(cfg).toContain('Updated model = claude-sonnet-5-5-low')
 
     const help = await runCommand({ args: 'help', conversationId: 'cmd1', paths, now: NOW, env })
-    expect(help).toContain('gpt-oss-120b-medium')
+    expect(help).toContain('claude-sonnet-5-5-low')
 
     const add = await runCommand({ args: 'ignore add kubectl, pull request', conversationId: 'cmd1', paths, now: NOW, env })
     expect(add).toContain('"kubectl"')

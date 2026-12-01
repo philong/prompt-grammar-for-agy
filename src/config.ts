@@ -22,8 +22,8 @@ export const normalizeDisplay = (value: unknown): DisplayMode | undefined => {
   return DISPLAY_MODES.includes(norm as DisplayMode) ? (norm as DisplayMode) : undefined
 }
 
-export const DEFAULT_MODEL = 'gemini-3.8-flash-low'
-export const DEFAULT_REVIEW_MODEL = 'gemini-3.8-flash-high'
+export const DEFAULT_MODEL = 'gemini-4-hydrogen-low'
+export const DEFAULT_REVIEW_MODEL = 'gemini-4-hydrogen-medium'
 export const DEFAULT_AGY_MIN_INTERVAL_MS = 5000
 export const MIN_AGY_INTERVAL_MS = 1000
 export const MAX_AGY_INTERVAL_MS = 300_000
@@ -31,7 +31,7 @@ export const MAX_AGY_INTERVAL_MS = 300_000
 export type Settings = {
   enabled: boolean
   natural: boolean
-  /** Any model ID from `agy models` (e.g., gemini-3.8-flash-low, gpt-oss-120b-medium, claude-sonnet-5-5-low). */
+  /** Any model ID from `agy models` (e.g., gemini-4-hydrogen-low, gemini-4-carbon-low, claude-sonnet-5-5-low). */
   model: string
   /** Stronger model for /grammar review and /grammar ask; falls back to `model` when unavailable. */
   reviewModel: string
@@ -349,7 +349,7 @@ export const loadConfigAndLists = (
     }
   }
 
-  // Project settings can override global settings except endpoint/auth and agy -p opt-in/throttle for safety.
+  // Project settings can override global settings except endpoint/auth and agy -p allow/throttle for safety.
   const mergedRaw: Record<string, unknown> = { ...g.raw, ...projectRaw }
   for (const key of ['endpoint', 'endpoint_model', 'endpoint_key', 'allow_agy_cli', 'agy_min_interval_ms']) {
     if (g.raw[key] !== undefined) {
