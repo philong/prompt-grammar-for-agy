@@ -98,6 +98,64 @@ export const system = ({ natural, language = ENGLISH, dialect = 'any', showWhy =
   ].join('\n')
 }
 
+/**
+ * Each complete top-level JSON value in the text that starts with `open`, in order. A model may answer twice, glued
+ * together (`{...}{...}`), so the first `{` to the last `}` is not JSON.
+ */
+const jsonValues = (text: string, open: '{' | '['): unknown[] => {
+  const close = open === '{' ? '}' : ']'
+  const out: unknown[] = []
+  let depth = 0
+  let start = -1
+  let quoted = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (quoted) {
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        quoted = false
+      }
+    } else if (ch === '"' && depth > 0) {
+      quoted = true
+    } else if (ch === open) {
+      if (depth++ === 0) {
+        start = i
+      }
+    } else if (ch === close && depth > 0 && --depth === 0) {
+      try {
+        out.push(JSON.parse(text.slice(start, i + 1)))
+      } catch {
+        // Not JSON (prose in braces); the next one may be.
+      }
+    }
+  }
+  return out
+}
+
+/** The last JSON value starting with `open` that `fits` (a model's last answer counts); else the first-to-last slice, which throws why. */
+const lastJson = (text: string, open: '{' | '[', fits: (x: unknown) => boolean): unknown => {
+  const found = jsonValues(text, open).filter(fits).at(-1)
+  if (found !== undefined) {
+    return found
+  }
+  const start = text.indexOf(open)
+  const end = text.lastIndexOf(open === '{' ? '}' : ']')
+  if (start < 0 || end < start) {
+    throw new Error('no JSON in the reply')
+  }
+  return JSON.parse(text.slice(start, end + 1)) as unknown
+}
+
+/** An object shaped like a check's answer: its fixes, or that the text is not one to check. */
+const isReply = (x: unknown) => {
+  const r = x as Record<string, unknown> | null
+  return typeof r === 'object' && r !== null && !Array.isArray(r) && (Array.isArray(r.fixes) || r.language === null || r.english === false)
+}
+
 const isFix = (x: unknown): x is GrammarFix => {
   const f = x as Record<string, unknown>
   return typeof f?.from === 'string' && typeof f.to === 'string'
@@ -105,12 +163,7 @@ const isFix = (x: unknown): x is GrammarFix => {
 
 /** Parse a model reply into fixes, optional natural rewrite, and language (or null if skipped language). */
 export const parseReply = (text: string, fallback?: string): GrammarReply | null => {
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start < 0 || end < start) {
-    throw new Error('no JSON in the reply')
-  }
-  const reply = JSON.parse(text.slice(start, end + 1)) as {
+  const reply = lastJson(text, '{', isReply) as {
     language?: unknown
     english?: unknown
     fixes?: unknown
@@ -182,11 +235,7 @@ export const parseBatch = (text: string, fallback?: string): Map<number, Grammar
   const open = text.indexOf('[')
   const brace = text.indexOf('{')
   const lone = brace >= 0 && (open < 0 || brace < open)
-  const [start, end] = lone ? [brace, text.lastIndexOf('}')] : [open, text.lastIndexOf(']')]
-  if (start < 0 || end < start) {
-    throw new Error('no JSON in the reply')
-  }
-  const parsed = JSON.parse(text.slice(start, end + 1)) as unknown
+  const parsed = lone ? lastJson(text, '{', isReply) : lastJson(text, '[', Array.isArray)
   const items = lone ? [parsed] : parsed
   if (!Array.isArray(items)) {
     throw new Error('not a JSON array')

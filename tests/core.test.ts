@@ -317,6 +317,16 @@ describe('check', () => {
     })
     expect(parseReply('{"english": false, "fixes": []}')).toBeNull()
     expect(parseReply('{"language": null, "fixes": []}')).toBeNull()
+    expect(() => parseReply('sorry, no')).toThrow()
+    expect(() => parseReply('{"english": true, "fixes": [}')).toThrow()
+
+    // A local model that answers twice, glued together: its last answer counts.
+    const twice =
+      '{"language": "English", "fixes": [{"from": "did it", "to": "did it", "why": "no change needed", "kind": "other"}], "natural": null}{"language": "English", "fixes": [], "natural": null}'
+    expect(parseReply(twice)).toEqual({ fixes: [], natural: null, language: 'English' })
+    expect(parseReply('{"english": true, "fixes": [{"from": "teh", "to": "the"}]}\n{"english": true, "fixes": [{"from": "a {b}", "to": "a \\"b\\""}]}')?.fixes[0]?.from).toBe('a {b}')
+    // Prose in braces before the answer, and an object that is not an answer after it, are passed over.
+    expect(parseReply('Sure {here}: {"english": true, "fixes": [{"from": "teh", "to": "the"}]} {"note": 1}')?.fixes[0]?.to).toBe('the')
     expect(fallbackFor('French')).toBe('French')
     expect(fallbackFor('English, French')).toBeUndefined()
   })
@@ -348,6 +358,9 @@ describe('check', () => {
 
     const single = parseBatch('{"id":5,"language":"French","fixes":[]}')
     expect(single.get(5)?.language).toBe('French')
+
+    // Two arrays glued together: the last one is the answer.
+    expect(parseBatch('[{"id": 1, "english": true, "fixes": []}][{"id": 1, "english": true, "fixes": [{"from": "teh", "to": "the"}]}]').get(1)?.fixes.length).toBe(1)
   })
 })
 

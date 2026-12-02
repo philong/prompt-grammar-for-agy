@@ -728,17 +728,59 @@ var system = ({ natural, language = ENGLISH, dialect = "any", showWhy = true, ki
   ].join(`
 `);
 };
+var jsonValues = (text, open) => {
+  const close = open === "{" ? "}" : "]";
+  const out = [];
+  let depth = 0;
+  let start = -1;
+  let quoted = false;
+  let escaped = false;
+  for (let i = 0;i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        quoted = false;
+      }
+    } else if (ch === '"' && depth > 0) {
+      quoted = true;
+    } else if (ch === open) {
+      if (depth++ === 0) {
+        start = i;
+      }
+    } else if (ch === close && depth > 0 && --depth === 0) {
+      try {
+        out.push(JSON.parse(text.slice(start, i + 1)));
+      } catch {}
+    }
+  }
+  return out;
+};
+var lastJson = (text, open, fits) => {
+  const found = jsonValues(text, open).filter(fits).at(-1);
+  if (found !== undefined) {
+    return found;
+  }
+  const start = text.indexOf(open);
+  const end = text.lastIndexOf(open === "{" ? "}" : "]");
+  if (start < 0 || end < start) {
+    throw new Error("no JSON in the reply");
+  }
+  return JSON.parse(text.slice(start, end + 1));
+};
+var isReply = (x) => {
+  const r = x;
+  return typeof r === "object" && r !== null && !Array.isArray(r) && (Array.isArray(r.fixes) || r.language === null || r.english === false);
+};
 var isFix = (x) => {
   const f = x;
   return typeof f?.from === "string" && typeof f.to === "string";
 };
 var parseReply = (text, fallback) => {
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start < 0 || end < start) {
-    throw new Error("no JSON in the reply");
-  }
-  const reply = JSON.parse(text.slice(start, end + 1));
+  const reply = lastJson(text, "{", isReply);
   if (reply.language === null || reply.english === false) {
     return null;
   }

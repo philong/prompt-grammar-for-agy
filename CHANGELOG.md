@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- A model that answers twice in one reply, glued together (`{...}{...}`, as some local models do when they correct themselves), no longer fails the check with `JSON Parse error`: its last answer counts. Prose in braces around the answer is passed over too, and batch imports get the same handling.
+
 ## 1.0.0
 
 Initial Antigravity plugin port of [claude-grammar](https://github.com/jaklimoff/claude-grammar) v1.7.0 (`prompt-grammar` / `Prompt Grammar`):

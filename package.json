@@ -1,6 +1,6 @@
 {
   "name": "prompt-grammar",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Antigravity plugin that checks the grammar of each prompt you send, shows fixes inline, tracks mistake history, and provides /grammar stats, review, and ask.",
