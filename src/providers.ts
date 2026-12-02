@@ -29,6 +29,8 @@ export type ProviderCallOptions = {
   throttleMode?: 'skip' | 'wait'
   clock?: () => number
   sleep?: (ms: number) => Promise<void>
+  allowThinking?: boolean
+  fetcher?: typeof fetch
 }
 
 /** True when either an external endpoint is configured or `agy -p` fallback is enabled. */
@@ -161,12 +163,18 @@ export const completeCheck = async (
 ): Promise<EndpointAnswer> => {
   const maxTokens = 2048
   if (s.endpoint !== '') {
-    return endpointComplete(s.endpoint, s.endpointModel, s.endpointKey, {
-      system,
-      prompt,
-      maxTokens,
-      timeoutMs: timeoutMs ?? Math.max(s.timeoutMs, 30000),
-    })
+    return endpointComplete(
+      s.endpoint,
+      s.endpointModel,
+      s.endpointKey,
+      {
+        system,
+        prompt,
+        maxTokens,
+        timeoutMs: timeoutMs ?? Math.max(s.timeoutMs, 30000),
+      },
+      opts?.fetcher,
+    )
   }
   return runAgyCall(
     s,
@@ -193,7 +201,19 @@ export const completeCoaching = async (
   opts?: ProviderCallOptions,
 ): Promise<{ text: string; model: string } | { refused: string }> => {
   if (s.endpoint !== '') {
-    const r = await endpointComplete(s.endpoint, s.endpointModel, s.endpointKey, { system, prompt, maxTokens, timeoutMs })
+    const r = await endpointComplete(
+      s.endpoint,
+      s.endpointModel,
+      s.endpointKey,
+      {
+        system,
+        prompt,
+        maxTokens,
+        timeoutMs,
+        allowThinking: opts?.allowThinking,
+      },
+      opts?.fetcher,
+    )
     return r.isAnswered ? { text: r.text.trim(), model: modelName(s, s.reviewModel) } : { refused: r.reason }
   }
   const clock = opts?.clock ?? Date.now

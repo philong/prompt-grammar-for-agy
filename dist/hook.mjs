@@ -986,7 +986,7 @@ var chatBody = (model, r, q = NO_QUIRKS) => JSON.stringify({
   ...model === "" ? {} : { model },
   ...q.maxTokens ? { max_completion_tokens: r.maxTokens } : { max_tokens: r.maxTokens },
   ...q.temperature ? {} : { temperature: 0 },
-  ...q.thinking ? {} : { chat_template_kwargs: { enable_thinking: false } },
+  ...q.thinking || r.allowThinking ? {} : { chat_template_kwargs: { enable_thinking: false } },
   stream: false,
   messages: [
     { role: "system", content: r.system },
@@ -1294,7 +1294,7 @@ var completeCheck = async (s, system, prompt, timeoutMs, completer = agyComplete
       prompt,
       maxTokens,
       timeoutMs: timeoutMs ?? Math.max(s.timeoutMs, 30000)
-    });
+    }, opts?.fetcher);
   }
   return runAgyCall(s, {
     model: s.model,
@@ -1306,7 +1306,13 @@ var completeCheck = async (s, system, prompt, timeoutMs, completer = agyComplete
 };
 var completeCoaching = async (s, system, prompt, maxTokens, timeoutMs, completer = agyComplete, opts) => {
   if (s.endpoint !== "") {
-    const r = await endpointComplete(s.endpoint, s.endpointModel, s.endpointKey, { system, prompt, maxTokens, timeoutMs });
+    const r = await endpointComplete(s.endpoint, s.endpointModel, s.endpointKey, {
+      system,
+      prompt,
+      maxTokens,
+      timeoutMs,
+      allowThinking: opts?.allowThinking
+    }, opts?.fetcher);
     return r.isAnswered ? { text: r.text.trim(), model: modelName(s, s.reviewModel) } : { refused: r.reason };
   }
   const clock = opts?.clock ?? Date.now;
@@ -1850,6 +1856,7 @@ var runCommand = async ({
   clock,
   sleep,
   completer,
+  fetcher,
   env = process.env,
   effectiveDisplay
 }) => {
@@ -1997,7 +2004,9 @@ ${usage(s)}`;
         dataDir: paths.dataDir,
         throttleMode: "wait",
         clock: activeClock,
-        sleep
+        sleep,
+        allowThinking: true,
+        fetcher
       });
       if ("refused" in r) {
         return `No review: ${r.refused}`;
@@ -2073,7 +2082,8 @@ ${askList()}`;
         dataDir: paths.dataDir,
         throttleMode: "wait",
         clock: activeClock,
-        sleep
+        sleep,
+        fetcher
       });
       if ("refused" in r) {
         return `No answer: ${r.refused}`;

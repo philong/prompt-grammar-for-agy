@@ -420,6 +420,8 @@ describe('endpoint', () => {
 
     const q1 = quirkOf(NO_QUIRKS, 'Unknown field chat_template_kwargs')
     expect(q1?.thinking).toBe(true)
+    expect(chatBody('m', { system: 's', prompt: 'p', maxTokens: 100, timeoutMs: 1000 })).toContain('"enable_thinking":false')
+    expect(chatBody('m', { system: 's', prompt: 'p', maxTokens: 100, timeoutMs: 1000, allowThinking: true })).not.toContain('chat_template_kwargs')
     expect(chatBody('m', { system: 's', prompt: 'p', maxTokens: 100, timeoutMs: 1000 }, q1)).not.toContain('chat_template_kwargs')
     expect(chatAnswer(200, JSON.stringify({ choices: [{ message: { content: 'hi' } }] })).isAnswered).toBe(true)
 

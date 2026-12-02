@@ -863,4 +863,40 @@ describe('agy -p gating and throttling', () => {
       await new Promise<void>(resolve => server.close(() => resolve()))
     }
   })
+
+  test('/grammar review omits chat_template_kwargs on endpoint calls while /grammar ask still disables thinking', async () => {
+    const paths = resolvePaths(undefined, env)
+    const bodies: Record<string, unknown>[] = []
+    const mockFetch = (async (_url: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '1. Use "depend on" instead of "depend from".\n  depend from → depend on' } }],
+        }),
+        { status: 200 },
+      )
+    }) as unknown as typeof fetch
+
+    const fixReply = JSON.stringify({
+      english: true,
+      fixes: [{ from: 'depend from', to: 'depend on', why: 'preposition', kind: 'preposition' }],
+      natural: null,
+    })
+    const m = mockCompleter(fixReply)
+    for (let i = 0; i < 20; i++) {
+      await handleHook(
+        { hookEventName: 'PreInvocation', invocationNum: 0, conversationId: `rev-${i}`, lastUserInput: `it will depend from this ${i}` },
+        { env, completer: m.fn, now: NOW + i * 10_000 },
+      )
+    }
+
+    await runCommand({ args: 'config endpoint http://localhost:8888', conversationId: 'rev-ep', paths, now: NOW, env })
+    const rev = await runCommand({ args: 'review', conversationId: 'rev-ep', paths, now: NOW, env, fetcher: mockFetch })
+    expect(rev).toContain('Grammar review')
+    expect(bodies[0]).not.toHaveProperty('chat_template_kwargs')
+
+    const ask = await runCommand({ args: 'ask why depend on?', conversationId: 'rev-ep', paths, now: NOW, env, fetcher: mockFetch })
+    expect(ask).toContain('depend on')
+    expect(bodies[1]?.chat_template_kwargs).toEqual({ enable_thinking: false })
+  })
 })

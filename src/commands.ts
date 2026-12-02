@@ -151,6 +151,7 @@ export type CommandContext = {
   clock?: () => number
   sleep?: (ms: number) => Promise<void>
   completer?: Completer
+  fetcher?: typeof fetch
   env?: Record<string, string | undefined>
   effectiveDisplay?: EffectiveDisplayMode
 }
@@ -163,6 +164,7 @@ export const runCommand = async ({
   clock,
   sleep,
   completer,
+  fetcher,
   env = process.env,
   effectiveDisplay,
 }: CommandContext): Promise<string> => {
@@ -345,6 +347,8 @@ export const runCommand = async ({
         throttleMode: 'wait',
         clock: activeClock,
         sleep,
+        allowThinking: true,
+        fetcher,
       })
       if ('refused' in r) {
         return `No review: ${r.refused}`
@@ -428,6 +432,7 @@ export const runCommand = async ({
           throttleMode: 'wait',
           clock: activeClock,
           sleep,
+          fetcher,
         },
       )
       if ('refused' in r) {

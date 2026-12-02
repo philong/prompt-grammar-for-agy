@@ -1,7 +1,13 @@
 // OpenAI-compatible chat completions client (llama.cpp, LM Studio, Ollama, vLLM, OpenRouter, OpenAI).
 // Ported from claude-grammar v1.7.0 using standard fetch + AbortSignal.timeout.
 
-export type EndpointRequest = { system: string; prompt: string; maxTokens: number; timeoutMs: number }
+export type EndpointRequest = {
+  system: string
+  prompt: string
+  maxTokens: number
+  timeoutMs: number
+  allowThinking?: boolean
+}
 export type EndpointAnswer =
   | { isAnswered: true; text: string }
   | { isAnswered: false; reason: string; gated?: boolean; throttled?: boolean }
@@ -31,7 +37,7 @@ export const chatBody = (model: string, r: EndpointRequest, q: Quirks = NO_QUIRK
     ...(model === '' ? {} : { model }),
     ...(q.maxTokens ? { max_completion_tokens: r.maxTokens } : { max_tokens: r.maxTokens }),
     ...(q.temperature ? {} : { temperature: 0 }),
-    ...(q.thinking ? {} : { chat_template_kwargs: { enable_thinking: false } }),
+    ...(q.thinking || r.allowThinking ? {} : { chat_template_kwargs: { enable_thinking: false } }),
     stream: false,
     messages: [
       { role: 'system', content: r.system },

@@ -608,7 +608,7 @@ var chatBody = (model, r, q = NO_QUIRKS) => JSON.stringify({
   ...model === "" ? {} : { model },
   ...q.maxTokens ? { max_completion_tokens: r.maxTokens } : { max_tokens: r.maxTokens },
   ...q.temperature ? {} : { temperature: 0 },
-  ...q.thinking ? {} : { chat_template_kwargs: { enable_thinking: false } },
+  ...q.thinking || r.allowThinking ? {} : { chat_template_kwargs: { enable_thinking: false } },
   stream: false,
   messages: [
     { role: "system", content: r.system },
@@ -913,7 +913,7 @@ var completeCheck = async (s, system, prompt, timeoutMs, completer = agyComplete
       prompt,
       maxTokens,
       timeoutMs: timeoutMs ?? Math.max(s.timeoutMs, 30000)
-    });
+    }, opts?.fetcher);
   }
   return runAgyCall(s, {
     model: s.model,
