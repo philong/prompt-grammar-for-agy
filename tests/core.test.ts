@@ -122,8 +122,8 @@ describe('config', () => {
       writeFileSync(
         join(configDir, 'grammar.json'),
         JSON.stringify({
-          endpoint: 'http://localhost:11434',
-          endpoint_model: 'qwen2.5:7b',
+          endpoint: 'http://localhost:9931',
+          endpoint_model: 'unsloth/gemma-4-E4B-it-qat-GGUF:UD-Q4_K_XL',
           endpoint_key: 'global-key',
           allow_agy_cli: false,
           agy_min_interval_ms: 10000,
@@ -140,8 +140,8 @@ describe('config', () => {
         }),
       )
       const withGlobal = loadConfigAndLists(paths, { HOME: tmp, PROMPT_GRAMMAR_CONFIG_DIR: configDir })
-      expect(withGlobal.settings.endpoint).toBe('http://localhost:11434')
-      expect(withGlobal.settings.endpointModel).toBe('qwen2.5:7b')
+      expect(withGlobal.settings.endpoint).toBe('http://localhost:9931')
+      expect(withGlobal.settings.endpointModel).toBe('unsloth/gemma-4-E4B-it-qat-GGUF:UD-Q4_K_XL')
       expect(withGlobal.settings.endpointKey).toBe('global-key')
       expect(withGlobal.settings.allowAgyCli).toBe(false)
       expect(withGlobal.settings.agyMinIntervalMs).toBe(10000)

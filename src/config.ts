@@ -51,7 +51,7 @@ export type Settings = {
   allowAgyCli: boolean
   /** Minimum interval (ms) between `agy -p` calls across processes. */
   agyMinIntervalMs: number
-  /** Optional OpenAI-compatible API URL (llama.cpp, Ollama, LM Studio, OpenRouter). Overrides `agy -p`. */
+  /** Optional OpenAI-compatible API URL (llama.cpp, LM Studio, OpenRouter). Overrides `agy -p`. */
   endpoint: string
   endpointModel: string
   endpointKey: string

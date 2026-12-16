@@ -1,6 +1,6 @@
 # prompt-grammar
 
-An [Antigravity](https://antigravity.google) plugin that proofreads each prompt you send, shows grammar fixes inline, keeps your mistakes over time for `/grammar stats`, `/grammar review`, and `/grammar ask`, and uses `agy -p` (`agy models`) by default or any OpenAI-compatible endpoint (local llama.cpp/Ollama, OpenRouter, Google AI Studio).
+An [Antigravity](https://antigravity.google) plugin that proofreads each prompt you send, shows grammar fixes inline, keeps your mistakes over time for `/grammar stats`, `/grammar review`, and `/grammar ask`, and uses `agy -p` (`agy models`) by default or any OpenAI-compatible endpoint (local llama.cpp, OpenRouter, Google AI Studio).
 
 Ported from [jaklimoff/claude-grammar](https://github.com/jaklimoff/claude-grammar) (v1.7.0, MIT).
 
@@ -25,10 +25,13 @@ Requires Node.js (v20+) on `PATH` for the bundled `dist/hook.mjs` hook runtime (
 
 When `endpoint` is unset, `prompt-grammar` uses unmodified `agy -p` (`gemini-4-hydrogen-low` by default) on your Antigravity account—serialized and throttled (`agy_min_interval_ms: 5000`). To use a custom model server instead (or if you use Antigravity IDE/Desktop without `agy` on `PATH`):
 
-- **Local OpenAI-compatible server** (Ollama, llama.cpp, LM Studio):
+- **Local OpenAI-compatible server** (llama.cpp, LM Studio):
+  ```bash
+  llama serve -hf unsloth/gemma-4-E4B-it-qat-GGUF:UD-Q4_K_XL --port 9931
+  ```
   ```text
-  /grammar config endpoint http://localhost:11434
-  /grammar config endpoint_model qwen2.5:7b
+  /grammar config endpoint http://localhost:9931
+  /grammar config endpoint_model unsloth/gemma-4-E4B-it-qat-GGUF:UD-Q4_K_XL
   ```
 - **Cloud OpenAI-compatible API** (Google AI Studio, OpenRouter):
   ```bash
@@ -36,7 +39,7 @@ When `endpoint` is unset, `prompt-grammar` uses unmodified `agy -p` (`gemini-4-h
   ```
   ```text
   /grammar config endpoint https://generativelanguage.googleapis.com/v1beta/openai
-  /grammar config endpoint_model gemini-2.5-flash-lite
+  /grammar config endpoint_model gemini-4-hydrogen
   ```
 - **Disable `agy -p` fallback** (require an explicit `endpoint`): `/grammar config allow_agy_cli false` (or `PROMPT_GRAMMAR_ALLOW_AGY_CLI=0`)
 
@@ -96,7 +99,7 @@ Stored in `~/.gemini/config/grammar.json` (and optionally overridden per project
 | `timeout_ms` | `120000` | Timeout (ms) for live prompt checks. |
 | `allow_agy_cli` | `true` | Allow invoking `agy -p` when `endpoint` is unset (override with `PROMPT_GRAMMAR_ALLOW_AGY_CLI=0|1`; ignored in `.agents/grammar.json`). |
 | `agy_min_interval_ms` | `5000` | Minimum interval (ms, `1000..300000`) between serialized `agy -p` calls across processes (ignored in `.agents/grammar.json`). |
-| `endpoint` | `""` | OpenAI-compatible API URL (llama.cpp, Ollama, LM Studio, OpenRouter) to use instead of `agy -p`. |
+| `endpoint` | `""` | OpenAI-compatible API URL (llama.cpp, LM Studio, OpenRouter) to use instead of `agy -p`. |
 | `endpoint_model` | `""` | Model ID for `endpoint` (empty uses server default). |
 | `endpoint_key` | `""` | Bearer token for `endpoint` (or set `PROMPT_GRAMMAR_ENDPOINT_KEY` env var). |
 

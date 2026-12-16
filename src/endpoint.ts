@@ -1,4 +1,4 @@
-// OpenAI-compatible chat completions client (llama.cpp, LM Studio, Ollama, vLLM, OpenRouter, OpenAI).
+// OpenAI-compatible chat completions client (llama.cpp, LM Studio, vLLM, OpenRouter, OpenAI).
 // Ported from claude-grammar v1.7.0 using standard fetch + AbortSignal.timeout.
 
 export type EndpointRequest = {
