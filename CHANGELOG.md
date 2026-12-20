@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `model` and `review_model` now default to `gemini-helium-low` (was `gemini-4-hydrogen-low` and `gemini-4-hydrogen-medium`). It costs the same as Hydrogen and gives better results. A value you set yourself in `grammar.json` stays as it is.
+
 ## 1.0.1
 
 - A model that answers twice in one reply, glued together (`{...}{...}`, as some local models do when they correct themselves), no longer fails the check with `JSON Parse error`: its last answer counts. Prose in braces around the answer is passed over too, and batch imports get the same handling.

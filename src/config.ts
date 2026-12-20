@@ -22,8 +22,8 @@ export const normalizeDisplay = (value: unknown): DisplayMode | undefined => {
   return DISPLAY_MODES.includes(norm as DisplayMode) ? (norm as DisplayMode) : undefined
 }
 
-export const DEFAULT_MODEL = 'gemini-4-hydrogen-low'
-export const DEFAULT_REVIEW_MODEL = 'gemini-4-hydrogen-medium'
+export const DEFAULT_MODEL = 'gemini-helium-low'
+export const DEFAULT_REVIEW_MODEL = 'gemini-helium-low'
 export const DEFAULT_AGY_MIN_INTERVAL_MS = 5000
 export const MIN_AGY_INTERVAL_MS = 1000
 export const MAX_AGY_INTERVAL_MS = 300_000
@@ -31,7 +31,7 @@ export const MAX_AGY_INTERVAL_MS = 300_000
 export type Settings = {
   enabled: boolean
   natural: boolean
-  /** Any model ID from `agy models` (e.g., gemini-4-hydrogen-low, gemini-4-carbon-low, claude-sonnet-5-5-low). */
+  /** Any model ID from `agy models` (e.g., gemini-helium-low, gemini-4-carbon-low, claude-sonnet-5-5-low). */
   model: string
   /** Stronger model for /grammar review and /grammar ask; falls back to `model` when unavailable. */
   reviewModel: string
